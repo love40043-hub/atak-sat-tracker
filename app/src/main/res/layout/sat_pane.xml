@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 监控页：天空图 + 正在跟踪的卫星（最多 5 颗）+ 功能按钮。
+     全部卫星的选择列表拆到 sat_all.xml，这里只看跟踪中的几颗。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#E6000000"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:singleLine="true"
+            android:text="卫星追踪"
+            android:textColor="#25D9D9"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvWatched"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginRight="4dp"
+            android:singleLine="true"
+            android:text="监控 0/5"
+            android:textColor="#8A9299"
+            android:textSize="10sp" />
+
+        <!-- 星历与数据（低频设置）收进标题栏，省下一整行按钮高度 -->
+        <TextView
+            android:id="@+id/btnEphem"
+            android:layout_width="30dp"
+            android:layout_height="26dp"
+            android:layout_marginRight="4dp"
+            android:background="#1F25D9D9"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:singleLine="true"
+            android:text="⚙"
+            android:textColor="#25D9D9"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btnMode"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="#1F25D9D9"
+            android:paddingLeft="8dp"
+            android:paddingTop="3dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="3dp"
+            android:singleLine="true"
+            android:text="北向上"
+            android:textColor="#25D9D9"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:maxLines="2"
+        android:text="TLE 未知"
+        android:textColor="#8A9299"
+        android:textSize="10sp" />
+
+    <com.bg6kyt.atak.sattracker.ui.SkyPlotView
+        android:id="@+id/skyPlot"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1.6" />
+
+    <TextView
+        android:id="@+id/tvStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center"
+        android:singleLine="true"
+        android:text="未选择卫星"
+        android:textColor="#9FB0B6"
+        android:textSize="11sp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="4dp"
+        android:background="#3325D9D9" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1.0">
+
+        <ListView
+            android:id="@+id/lvSats"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="#1AFFFFFF"
+            android:dividerHeight="1dp"
+            android:scrollbars="vertical" />
+
+        <TextView
+            android:id="@+id/tvEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:text="还没有监控卫星\n右上角 ⚙ → 全部卫星，勾选最多 5 颗"
+            android:textColor="#7A8288"
+            android:textSize="11sp" />
+    </FrameLayout>
+
+    <!-- 更新TLE / 导入TLE / 星历源 收进独立页（sat_ephem.xml），入口是标题栏的 ⚙ -->
+    <!-- 过境预报用得少，缩成版本行左边的小按钮，把高度让给卫星列表 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnPass"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:background="#14FFFFFF"
+            android:gravity="center"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:singleLine="true"
+            android:text="过境预报"
+            android:textColor="#9FB0B6"
+            android:textSize="9sp" />
+
+        <TextView
+            android:id="@+id/tvVersion"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="end"
+            android:singleLine="true"
+            android:text="BG6KYT 卫星追踪"
+            android:textColor="#8098A0"
+            android:textSize="9sp" />
+    </LinearLayout>
+
+</LinearLayout>

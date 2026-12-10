@@ -1,0 +1,5 @@
+// Stable project name: TPP unpacks the upload into a folder derived from the
+// zip file name, and that folder name must not leak into archivesBaseName.
+rootProject.name = 'ATAK-SatTracker'
+
+include ':app'

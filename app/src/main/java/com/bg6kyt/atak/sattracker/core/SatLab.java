@@ -1,0 +1,256 @@
+package com.bg6kyt.atak.sattracker.core;
+
+import android.content.Context;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 计算中枢：持有卫星表、观测点，负责单点解算、整圈轨迹、覆盖圈、过境预报。
+ *
+ * 不做定时器，刷新节奏由 UI 层决定；但所有方法都要求在工作线程调用
+ * （纯数学，单次全量解算几毫秒，仍然不要放主线程里连着跑）。
+ */
+public final class SatLab {
+
+    private static final SatLab INSTANCE = new SatLab();
+
+    public static SatLab get() {
+        return INSTANCE;
+    }
+
+    private final List<SatEntry> entries = new ArrayList<>();
+    private SatStore store;
+
+    private double obsLat = Double.NaN;
+    private double obsLon = Double.NaN;
+    private double obsAltKm = 0;
+
+    private SatLab() {}
+
+    public void init(Context ctx) {
+        if (store == null) store = new SatStore(ctx);
+    }
+
+    public SatStore store() {
+        return store;
+    }
+
+    public synchronized List<SatEntry> entries() {
+        return entries;
+    }
+
+    public synchronized List<SatEntry> snapshot() {
+        return new ArrayList<>(entries);
+    }
+
+    /**
+     * 用一段 TLE 文本整体替换卫星表。
+     *
+     * @return 解析成功的颗数
+     */
+    /** 清空内存卫星列表（追踪勾选记录保留，下次出现同名星还会勾上） */
+    public synchronized void clear() {
+        entries.clear();
+    }
+    public synchronized int load(String text) {
+        List<Tle> list = Tle.parseAll(text);
+        if (list.isEmpty()) return 0;
+        List<SatEntry> next = new ArrayList<>(list.size());
+        for (Tle t : list) {
+            SatEntry e = new SatEntry(t);
+            if (e.valid()) next.add(e);
+        }
+        entries.clear();
+        entries.addAll(next);
+        Collections.sort(entries, (a, b) -> a.name.compareToIgnoreCase(b.name));
+        restoreTracked();
+        return entries.size();
+    }
+
+    /**
+     * 合并一段 TLE：编号相同的用新数据替换，其余保留。
+     *
+     * @return {新增颗数, 更新颗数}
+     */
+    public synchronized int[] merge(String text) {
+        List<Tle> list = Tle.parseAll(text);
+        int added = 0, updated = 0;
+        for (Tle t : list) {
+            SatEntry e = new SatEntry(t);
+            if (!e.valid()) continue;
+            int idx = -1;
+            for (int i = 0; i < entries.size(); i++) {
+                if (entries.get(i).catnum == e.catnum) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx >= 0) {
+                entries.set(idx, e);
+                updated++;
+            } else {
+                entries.add(e);
+                added++;
+            }
+        }
+        Collections.sort(entries, (a, b) -> a.name.compareToIgnoreCase(b.name));
+        restoreTracked();
+        return new int[]{added, updated};
+    }
+
+    // ---------------- 跟踪清单（跨重启保留） ----------------
+
+    /** 同时跟踪上限。 */
+    public static final int MAX_TRACKED = 5;
+
+    /** 把当前勾选状态写进 watching.txt，ATAK 重启后自动恢复。 */
+    public synchronized void persistTracked() {
+        if (store == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (SatEntry e : entries) {
+            if (e.tracked) sb.append(e.catnum).append(' ').append(e.name).append('\n');
+        }
+        try {
+            store.saveWatching(sb.toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 按 watching.txt 恢复勾选，编号对不上的（换过星历）自动跳过。 */
+    public synchronized int restoreTracked() {
+        if (store == null) return 0;
+        String text;
+        try {
+            text = store.loadWatching();
+        } catch (Throwable t) {
+            return 0;
+        }
+        if (text == null || text.trim().isEmpty()) return 0;
+
+        List<Integer> want = new ArrayList<>();
+        for (String line : text.split("\n")) {
+            String s = line.trim();
+            if (s.isEmpty()) continue;
+            int sp = s.indexOf(' ');
+            String num = sp > 0 ? s.substring(0, sp) : s;
+            try {
+                want.add(Integer.parseInt(num.trim()));
+            } catch (Exception ignored) {
+            }
+        }
+        int n = 0;
+        for (SatEntry e : entries) {
+            if (n >= MAX_TRACKED) break;
+            if (want.contains(e.catnum)) {
+                e.tracked = true;
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 把当前整表还原成 TLE 文本，用于写回存档（保证合并结果不丢）。 */
+    public synchronized String archiveText() {
+        StringBuilder sb = new StringBuilder(entries.size() * 150);
+        for (SatEntry e : entries) {
+            String t = e.tle.toText();
+            if (!t.isEmpty()) sb.append(t);
+        }
+        return sb.toString();
+    }
+
+    public synchronized void setObserver(double lat, double lon, double altM) {
+        obsLat = lat;
+        obsLon = lon;
+        obsAltKm = altM / 1000.0;
+    }
+
+    public boolean hasObserver() {
+        return !Double.isNaN(obsLat) && !Double.isNaN(obsLon);
+    }
+
+    public double[] observer() {
+        return new double[]{obsLat, obsLon, obsAltKm};
+    }
+
+    /** 解算所有卫星的当前状态。 */
+    public void compute(long nowMs) {
+        if (!hasObserver()) return;
+        double jd = Astro.jdFromUnixMs(nowMs);
+        double gmst = Astro.gmstRad(jd);
+        List<SatEntry> list = snapshot();
+        for (SatEntry e : list) {
+            if (!e.tracked) continue;
+            double tsince = (jd - e.epochJd) * 1440.0;
+            double[] pv = e.sgp4.propagate(tsince);
+            if (pv == null) continue;
+
+            Vec3 ecef = Astro.temeToEcef(new Vec3(pv[0], pv[1], pv[2]), gmst);
+            double[] geo = Astro.ecefToGeodetic(ecef);
+            double[] topo = Astro.topocentric(obsLat, obsLon, obsAltKm, ecef);
+
+            SatState s = new SatState();
+            s.lat = geo[0];
+            s.lon = geo[1];
+            s.altKm = geo[2];
+            s.az = topo[0];
+            s.el = topo[1];
+            s.rangeKm = topo[2];
+            s.speedKmS = Math.sqrt(pv[3] * pv[3] + pv[4] * pv[4] + pv[5] * pv[5]);
+            s.ecef = ecef;
+            s.timeMs = nowMs;
+            s.sunlit = Astro.isSunlit(ecef, nowMs);
+            e.state = s;
+        }
+    }
+
+    /**
+     * 整圈星下点轨迹，按 180° 经线切好段，直接给地图层画。
+     *
+     * @param beforeMin 向前多少分钟
+     * @param afterMin  向后多少分钟
+     * @param stepSec   采样步长
+     */
+    public List<List<double[]>> groundTrackSegments(SatEntry e, long nowMs,
+                                                    double beforeMin, double afterMin,
+                                                    int stepSec) {
+        List<double[]> pts = new ArrayList<>();
+        if (!e.valid()) return new ArrayList<>();
+
+        double jdNow = Astro.jdFromUnixMs(nowMs);
+        double t0 = -beforeMin;
+        double t1 = afterMin;
+        for (double m = t0; m <= t1; m += stepSec / 60.0) {
+            double jd = jdNow + m / 1440.0;
+            double tsince = (jd - e.epochJd) * 1440.0;
+            double[] pv = e.sgp4.propagate(tsince);
+            if (pv == null) continue;
+            Vec3 ecef = Astro.temeToEcef(new Vec3(pv[0], pv[1], pv[2]), Astro.gmstRad(jd));
+            double[] geo = Astro.ecefToGeodetic(ecef);
+            pts.add(new double[]{geo[0], GeoCircle.normalizeLon(geo[1])});
+        }
+        return GeoCircle.splitAntimeridian(pts);
+    }
+
+    /** 覆盖圈多边形（首点闭合）。 */
+    public List<double[]> footprintPolygon(SatEntry e, double minElDeg, int n) {
+        SatState s = e.state;
+        if (s == null) return new ArrayList<>();
+        double[] fp = GeoCircle.footprint(minElDeg, s.altKm);
+        return GeoCircle.circle(s.lat, s.lon, fp[1], n);
+    }
+
+    /** 覆盖半径 {地心角, 地面 km}。 */
+    public double[] footprintRadius(SatEntry e, double minElDeg) {
+        SatState s = e.state;
+        double alt = s == null ? 400 : s.altKm;
+        return GeoCircle.footprint(minElDeg, alt);
+    }
+
+    public List<PassPredictor.Pass> passes(SatEntry e, long nowMs, int hours, int max) {
+        if (!hasObserver()) return new ArrayList<>();
+        return PassPredictor.next(e, obsLat, obsLon, obsAltKm, nowMs, hours, max);
+    }
+}

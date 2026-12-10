@@ -1,0 +1,132 @@
+////////////////////////////////////////////////////////////////////////////////////
+// ATAK 卫星追踪插件（Satellite Tracker）— standalone ATAK plugin
+// PLUGIN_VERSION is the common version name when describing the plugin.
+// ATAK_VERSION   is for the version of ATAK this plugin should be compatible
+//                with some examples include 3.11.0, 3.11.0.civ 3.11.1.fvey
+////////////////////////////////////////////////////////////////////////////////////
+
+buildscript {
+    ext.PLUGIN_VERSION = "1.2.0"
+
+    // TPP Source Archive Requirements: for ATAK >= 4.2 atak-gradle-takdev must be
+    // the latest 2.x (Maven range 2.+ satisfies).
+    def takdevVersion = '2.+'
+
+    def getValueFromPropertiesFile = { propFile, key ->
+        if(!propFile.isFile() || !propFile.canRead())
+            return null
+        def prop = new Properties()
+        def reader = propFile.newReader()
+        try {
+            prop.load(reader)
+        } finally {
+            reader.close()
+        }
+        return prop.get(key)
+    }
+
+    def getProperty = { name, defValue ->
+        def prop = project.properties[name] ?:
+            getValueFromPropertiesFile(project.rootProject.file('local.properties'), name)
+        return (null == prop) ? defValue : prop
+    }
+
+    // ATAK_VERSION selects which ATAK SDK this plugin builds against.
+    ext.ATAK_VERSION = getProperty('atak.version', '5.6.0')
+
+    def urlKey = 'takrepo.url'
+
+    ext.isDevKitEnabled = { ->
+        return getProperty(urlKey, null) != null
+    }
+
+    ext.takrepoUrl = getProperty(urlKey, 'https://localhost/')
+    ext.takrepoUser = getProperty('takrepo.user', 'invalid')
+    ext.takrepoPassword = getProperty('takrepo.password', 'invalid')
+
+    // atak-gradle-takdev is vendored at gradle/takdev/atak-gradle-takdev.jar; prefer it,
+    // then fall back to the TPP/CI SDK layout (same relative path as the official
+    // plugintemplate) so a pure-source submission still builds on the TPP machine.
+    def resolveTakdevJar = {
+        String override = getProperty('takdev.plugin', null)
+        if (override != null) {
+            def o = file(override)
+            if (o.exists()) return o
+        }
+        def vendored = file("${rootDir}/gradle/takdev/atak-gradle-takdev.jar")
+        if (vendored.exists()) return vendored
+        def sdkRel = file("${rootDir}/../../atak-gradle-takdev.jar")
+        if (sdkRel.exists()) return sdkRel
+        return file("${rootDir}/app/libs/atak-civ/atak-gradle-takdev.jar")
+    }
+    def takdevJarFile = resolveTakdevJar()
+    ext.takdevPlugin = takdevJarFile.absolutePath
+
+    repositories {
+        if(isDevKitEnabled()) {
+            maven {
+                url = takrepoUrl
+                credentials {
+                    username = takrepoUser
+                    password = takrepoPassword
+                }
+            }
+        }
+        google()
+        mavenCentral()
+        mavenLocal()
+        maven {
+            url "https://jitpack.io"
+        }
+    }
+
+    dependencies {
+        // AGP aligned with the official TAK plugintemplate (TAK-Product-Center/atak-civ,
+        // plugin-examples/plugintemplate uses AGP 8.13.0 + Gradle 8.14.3) so the TPP
+        // third-party pipeline can build this project unchanged.
+        classpath 'com.android.tools.build:gradle:8.13.0'
+        if (takdevJarFile.exists()) {
+            classpath files(takdevJarFile)
+        } else if (isDevKitEnabled()) {
+            classpath "com.atakmap.gradle:atak-gradle-takdev:${takdevVersion}"
+        } else {
+            throw new GradleException(
+                    "atak-gradle-takdev.jar not found. Commit gradle/takdev/atak-gradle-takdev.jar "
+                            + "or install the ATAK SDK under app/libs/atak-civ/, or enable takrepo.url.")
+        }
+    }
+}
+
+allprojects {
+    repositories {
+        if (project.hasProperty('isDevKitEnabled') && isDevKitEnabled()) {
+            maven {
+                url = takrepoUrl
+                credentials {
+                    username = takrepoUser
+                    password = takrepoPassword
+                }
+            }
+        }
+        mavenCentral()
+        google()
+        mavenLocal()
+        maven {
+            url "https://jitpack.io"
+        }
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
+
+
+
+
+
+
+
+
+
+

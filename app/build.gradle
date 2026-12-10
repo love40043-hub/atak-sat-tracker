@@ -1,0 +1,171 @@
+apply plugin: 'com.android.application'
+apply plugin: 'atak-takdev-plugin'
+
+/** Local SDK: app/libs/atak-civ/android_keystore. takrepo/CI: copied to app/build/android_keystore. */
+def resolveAtakSigningKeystore() {
+    def sdkKs = rootProject.file("app/libs/atak-civ/android_keystore")
+    def buildKs = file("${buildDir}/android_keystore")
+    return sdkKs.exists() ? sdkKs : buildKs
+}
+
+/**
+ * Use a non-empty label so archive/APK names are not "1.0.0--5.5.1".
+ * Override: -PpluginVcsId=ab12cd3
+ */
+def pluginVcsLabel = {
+    def s = getVersionName()
+    if (s == null || s.toString().trim().isEmpty()) {
+        if (project.hasProperty("pluginVcsId") && project.property("pluginVcsId")?.toString()?.trim()) {
+            return project.property("pluginVcsId").toString().trim()
+        }
+        return "tpc"
+    }
+    return s.toString()
+}
+
+android {
+    // compileSdk/targetSdk aligned with the official plugintemplate (TPP baseline)
+    compileSdk 36
+    namespace 'com.bg6kyt.atak.sattracker'
+
+    bundle {
+        storeArchive {
+            enable = false
+        }
+    }
+
+    // Local dev speed-up: only build civDebug.
+    // Run with: ./gradlew assembleCivDebug -PlocalDev=true
+    if (project.hasProperty("localDev")) {
+        androidComponents {
+            beforeVariants(selector().all()) { variantBuilder ->
+                def flavor = variantBuilder.productFlavors.find { it.first == "application" }?.second
+                if (!(flavor == "civ" && variantBuilder.buildType == "debug")) {
+                    variantBuilder.enable = false
+                }
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // 默认用 ATAK SDK demo keystore（公开口令，仅限开发/调试）。
+    // 发行版（TPP 提交）改用开发者自己的 release keystore：口令与路径写在仓库根
+    // keystore.properties（已 gitignore），缺失时自动回落到 demo keystore，
+    // 保证 CI/debug 仍能出包。
+    def releasePropsFile = rootProject.file("keystore.properties")
+    def releaseProps = new Properties()
+    boolean hasReleaseKey = false
+    if (releasePropsFile.exists()) {
+        releasePropsFile.withInputStream { releaseProps.load(it) }
+        hasReleaseKey = releaseProps.getProperty("storeFile") != null
+    }
+    signingConfigs {
+        // debug 也统一用 keystore.properties 指向的签名（燎原战术签名库），
+        // 这样 debug/release 同身份，能直接互相覆盖安装；配置缺失才回落 demo keystore。
+        debug {
+            if (hasReleaseKey) {
+                storeFile rootProject.file(releaseProps.getProperty("storeFile"))
+                storePassword releaseProps.getProperty("storePassword")
+                keyAlias releaseProps.getProperty("keyAlias")
+                keyPassword releaseProps.getProperty("keyPassword")
+            } else {
+                storeFile resolveAtakSigningKeystore()
+                storePassword "tnttnt"
+                keyAlias "wintec_mapping"
+                keyPassword "tnttnt"
+            }
+        }
+        release {
+            if (hasReleaseKey) {
+                storeFile rootProject.file(releaseProps.getProperty("storeFile"))
+                storePassword releaseProps.getProperty("storePassword")
+                keyAlias releaseProps.getProperty("keyAlias")
+                keyPassword releaseProps.getProperty("keyPassword")
+            } else {
+                storeFile resolveAtakSigningKeystore()
+                storePassword "tnttnt"
+                keyAlias "wintec_mapping"
+                keyPassword "tnttnt"
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            matchingFallbacks = ['sdk']
+        }
+        release {
+            minifyEnabled true
+            proguardFile 'proguard-gradle.txt'
+            signingConfig signingConfigs.release
+            matchingFallbacks = ['odk']
+        }
+    }
+
+    flavorDimensions "application"
+
+    productFlavors {
+        civ {
+            getIsDefault().set(true)
+            dimension "application"
+            manifestPlaceholders = [atakApiVersion: "com.atakmap.app@" + ATAK_VERSION + ".CIV"]
+        }
+        mil {
+            dimension "application"
+            manifestPlaceholders = [atakApiVersion: "com.atakmap.app@" + ATAK_VERSION + ".MIL"]
+        }
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/INDEX.LIST', 'META-INF/LICENSE.md',
+                    'META-INF/LICENSE', 'META-INF/NOTICE.md', 'META-INF/NOTICE']
+        }
+        jniLibs.useLegacyPackaging true
+    }
+
+    sourceSets {
+        main {
+            setProperty("archivesBaseName", "ATAK-Plugin-SatTracker-" + PLUGIN_VERSION + "-" + pluginVcsLabel() + "-" + ATAK_VERSION)
+            def parts = PLUGIN_VERSION.tokenize('.')
+            def computedCode = (parts[0] as int) * 10000 + (parts[1] as int) * 100 + ((parts.size() > 2 ? parts[2] : "0") as int)
+            // 统一加 1000 偏移：0.1.0 = 01100，为后续版本留出单调递增空间。
+            defaultConfig.versionCode = computedCode + 1000
+            defaultConfig.versionName = PLUGIN_VERSION + " (" + pluginVcsLabel() + ") - [" + ATAK_VERSION + "]"
+        }
+        debug.setRoot('build-types/debug')
+        release.setRoot('build-types/release')
+    }
+
+    defaultConfig {
+        minSdkVersion 21
+        targetSdkVersion 34
+        // 面板标题旁显示的版本号
+        buildConfigField "String", "PLUGIN_VERSION", "\"" + PLUGIN_VERSION + "\""
+    }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+    }
+}
+
+/* Local trees use compileOnly main.jar (the ATAK-CIV API). */
+def atakMainJar = file("${rootDir}/app/libs/atak-civ/main.jar")
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: '*.jar')
+    if (atakMainJar.exists()) {
+        compileOnly files(atakMainJar)
+    }
+}
+

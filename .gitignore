@@ -1,0 +1,69 @@
+# Gradle
+.gradle/
+build/
+local.properties
+# gradle.properties is tracked (shared JVM/AndroidX flags); keep machine-only overrides out of commits if you prefer.
+
+# TAK dev plugin tooling (timestamp/hash churn — regenerated per dev machine)
+.takdev/plugin.properties
+
+# Android Studio / IDE
+.idea/
+*.iml
+.vscode/
+
+# ATAK SDK (downloaded separately — see README)
+app/libs/atak-civ/
+ATAK-CIV-*/
+*.zip
+!app/src/main/assets/meschore.zip
+!app/src/main/assets/APRS-Symbols-APRSdroid.zip
+
+# Signing
+*.keystore
+*.jks
+# Release keystore credentials (path + passwords) — never committed
+keystore.properties
+
+# Build outputs
+app/build/
+*.class
+*.dex
+*.apk
+*.ap_
+
+# Local-only agent / handoff notes (not published)
+NEW-AGENT-HANDOFF.md
+HANDOFF.md
+docs/agent_meshcore_handoff_*.md
+!docs/agent_meshcore_handoff_v54.md
+
+# Debug / scratch
+build_output.txt
+jar_list.txt
+uvpro-logcat*.txt
+aprs-log-*.txt
+# Local compile-check scratch (stub builds / javac output)
+build_tmp/
+# Local logs/diagnostics — keep README; ignore everything else in scratch/
+*.log
+logs/
+scratch/*
+!scratch/README.txt
+
+# Generated portal drop (tools/package-submission.sh)
+submission/
+
+# OS files
+Thumbs.db
+.DS_Store
+*.swp
+*.swo
+*~
+
+# local compile scratch (JVM smoke builds)
+build_tmp/
+
+# 签名材料（密钥库、口令说明）绝不入库
+signing/
+.takdev/aars/

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">卫星追踪</string>
+    <string name="plugin_description">卫星过境轨迹、覆盖范围与对准指示</string>
+</resources>
