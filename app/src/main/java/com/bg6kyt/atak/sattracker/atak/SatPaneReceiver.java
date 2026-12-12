@@ -36,6 +36,8 @@ import com.bg6kyt.atak.sattracker.core.SatPalette;
 import com.bg6kyt.atak.sattracker.core.SatStore;
 import com.bg6kyt.atak.sattracker.core.Tle;
 import com.bg6kyt.atak.sattracker.core.TleUpdater;
+import com.bg6kyt.atak.sattracker.ui.CompassRulerView;
+import com.bg6kyt.atak.sattracker.ui.ElevationRulerView;
 import com.bg6kyt.atak.sattracker.ui.SatListAdapter;
 import com.bg6kyt.atak.sattracker.ui.SkyPlotView;
 
@@ -90,6 +92,9 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private TextView tvInfo;
     private TextView tvStatus;
     private TextView btnMode;
+    private CompassRulerView compassRuler;
+    private ElevationRulerView elevationRuler;
+    private TextView tvHeading;
     private TextView tvWatched;
     private TextView tvEmpty;
     private TextView tvAllCount;
@@ -182,9 +187,13 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             bindAllPage(allPage);
             bindEphemPage(ephemPage);
         }
-        // 手机竖屏半屏只有 360dp 左右，塞不下天空图+列表，窄屏直接占满宽度
+        // showDropDown 四个比例参数顺序 = 横屏宽, 横屏高, 竖屏宽, 竖屏高
+        // （已反编译 ATAK SDK 核对：pw/ph 对应第3、4个参数，lw/lh 对应第1、2个；
+        //   并对照 ATAK 自带插件写法 HALF_WIDTH,FULL_HEIGHT,FULL_WIDTH,HALF_HEIGHT 验证）
+        // 宽度：手机竖屏窄屏占满宽度（塞不下天空图+列表），平板按 40% 宽
         final double w = paneWidth();
-        showDropDown(root, w, FULL_HEIGHT, w, FULL_HEIGHT, this);
+        // 第2个参数是横屏高 → 保持全高；第4个参数是竖屏高 → 限半屏，上半屏让给地图
+        showDropDown(root, w, FULL_HEIGHT, w, HALF_HEIGHT, this);
         autoRefreshIfStale();
     }
 
@@ -252,6 +261,9 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         tvInfo = v.findViewById(R.id.tvInfo);
         tvStatus = v.findViewById(R.id.tvStatus);
         btnMode = v.findViewById(R.id.btnMode);
+        compassRuler = v.findViewById(R.id.compassRuler);
+        elevationRuler = v.findViewById(R.id.elevationRuler);
+        tvHeading = v.findViewById(R.id.tvHeading);
         tvWatched = v.findViewById(R.id.tvWatched);
 
         // 底部版本号：优先用构建时的 PLUGIN_VERSION，取不到再问包管理器
@@ -328,17 +340,17 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
 
         v.findViewById(R.id.btnPass).setOnClickListener(x -> showPassDialog());
         // 更新TLE / 导入TLE / 星历源 都挪到「星历与数据」页了，这里只留入口
-        v.findViewById(R.id.btnEphem).setOnClickListener(x -> showPage(ephemPage));
+        // 长按 ⚙ 切配色（信息行已收进天空图侧边，配色入口跟着挪到这里）
+        View btnEphem = v.findViewById(R.id.btnEphem);
+        btnEphem.setOnClickListener(x -> showPage(ephemPage));
+        btnEphem.setOnLongClickListener(x -> {
+            showPaletteDialog();
+            return true;
+        });
 
         // 长按天空图调容差
         sky.setOnLongClickListener(x -> {
             showToleranceDialog();
-            return true;
-        });
-
-        // 长按标题下的信息行切配色
-        v.findViewById(R.id.tvInfo).setOnLongClickListener(x -> {
-            showPaletteDialog();
             return true;
         });
     }
@@ -757,11 +769,19 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             lastGeomMs = now;
         }
 
-        List<SatEntry> trackedOnly = new ArrayList<>();
-        for (SatEntry e : all) if (e.tracked) trackedOnly.add(e);
-        sky.setSats(trackedOnly);
+        // 天空图只画焦点星：这样离轴角/对准读数只属于这一颗，不会出现
+        // 「五颗里任意一颗对准就显示对准」的张冠李戴。焦点缺失时回退到第一颗监控星。
+        List<SatEntry> skySats = new ArrayList<>();
+        SatEntry skyFocus = focus;
+        if (skyFocus == null || !skyFocus.tracked) {
+            for (SatEntry e : all) if (e.tracked) { skyFocus = e; break; }
+        }
+        if (skyFocus != null) skySats.add(skyFocus);
+        sky.setSats(skySats);
         sky.setHeading(sensor.lastAz());
         sky.invalidate();
+        showHeading(sensor.lastAz());
+        if (elevationRuler != null) elevationRuler.setElevation(sensor.lastEl());
 
         long tleMs = 0;
         try {
@@ -780,8 +800,11 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         }
         int tracked = 0;
         for (SatEntry e : all) if (e.tracked) tracked++;
-        tvInfo.setText(age + " · " + tracked + "/" + all.size() + " 在跟踪");
-        tvInfo.setTextColor(ageDays < 0 || ageDays > 7 ? 0xFFFFB74D : 0xFF25D9D9);
+        // 信息挪到天空图侧边空白处，不再占顶部一行高度
+        sky.setSideInfo(age, tracked + "/" + all.size() + " 在跟踪",
+                ageDays < 0 || ageDays > 7);
+        sky.invalidate();
+        if (tvInfo != null) tvInfo.setVisibility(android.view.View.GONE);
         updateAllLabel();
         updateEphemInfo();
 
@@ -868,10 +891,19 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
                     (a, b) -> a.name.compareToIgnoreCase(b.name));
         } catch (Throwable ignored) {
         }
+        // 焦点星 = 天空图显示的星 = 列表高亮的星。刚启动或焦点被移出监控时，
+        // 自动落到第一颗，保证天空图不空、列表高亮和天空图始终指向同一颗。
+        if (watchItems.isEmpty()) {
+            focusCatnum = -1;
+        } else if (indexOfCatnum(watchItems, focusCatnum) < 0) {
+            focusCatnum = watchItems.get(0).catnum;
+        }
         if (watchAdapter != null) {
             watchAdapter.setData(watchItems);
             int idx = indexOfCatnum(watchItems, focusCatnum);
-            if (idx >= 0 && watchAdapter.selected() != idx) watchAdapter.setSelected(idx);
+            if (watchAdapter.selected() != idx) watchAdapter.setSelected(idx);
+            // setData 在数据没变时不通知（保住滚动位置），这里单独刷新可见行数值
+            watchAdapter.refreshVisibleRows(lvSats);
         }
         if (tvEmpty != null) {
             tvEmpty.setVisibility(watchItems.isEmpty() ? View.VISIBLE : View.GONE);
@@ -900,7 +932,8 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         if (allAdapter != null) {
             allAdapter.setData(viewItems);
             int idx = indexOfCatnum(viewItems, focusCatnum);
-            if (idx >= 0 && allAdapter.selected() != idx) allAdapter.setSelected(idx);
+            if (allAdapter.selected() != idx) allAdapter.setSelected(idx);
+            allAdapter.refreshVisibleRows(lvAll);
         }
 
         if (btnFilterAll != null) {
@@ -986,7 +1019,19 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         sky.setPointing(azDeg, elDeg, valid);
         sky.setHeading(azDeg);
         sky.invalidate();
+        showHeading(azDeg);
+        if (elevationRuler != null) elevationRuler.setElevation(elDeg);
         ui.post(this::refreshStatusOnly);
+    }
+
+    /** 同步刷新方位尺指针与顶部实时方位数值（0=北，顺时针） */
+    private void showHeading(double az) {
+        if (compassRuler != null) compassRuler.setHeading(az);
+        if (tvHeading != null) {
+            int a = ((int) Math.round(az)) % 360;
+            if (a < 0) a += 360;
+            tvHeading.setText(a + "°");
+        }
     }
 
     private void refreshStatusOnly() {

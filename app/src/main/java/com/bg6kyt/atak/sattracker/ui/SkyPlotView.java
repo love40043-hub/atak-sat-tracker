@@ -46,6 +46,14 @@ public class SkyPlotView extends View {
     private final Paint cross = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tolPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint belowLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sideText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sideBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** 侧边信息：星历年龄 + 跟踪数，从监控页顶部挪过来 */
+    private String sideAge = "";
+    private String sideCount = "";
+    private boolean sideWarn = false;
 
     private List<SatEntry> sats = new ArrayList<>();
     private final Map<Integer, ArrayDeque<double[]>> trails = new HashMap<>();
@@ -83,7 +91,7 @@ public class SkyPlotView extends View {
         tick.setColor(0x8825D9D9);
 
         label.setColor(0xFFB8C2C6);
-        label.setTextSize(11f * dp);
+        label.setTextSize(10f * dp);
         label.setTextAlign(Paint.Align.CENTER);
         label.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL));
 
@@ -100,6 +108,17 @@ public class SkyPlotView extends View {
         tolPaint.setColor(0xAA7A8288);
 
         fill.setStyle(Paint.Style.FILL);
+
+        belowLabel.setColor(0xFF9AA3A8);   // 灰色提示，不抢眼
+        belowLabel.setTextSize(10f * dp);
+        belowLabel.setTextAlign(Paint.Align.CENTER);
+
+        // 侧边信息：沿用原来的 10dp 常规字体，只加半透明底垫防遮挡
+        sideText.setTextSize(10f * dp);
+        sideText.setTextAlign(Paint.Align.LEFT);
+
+        sideBg.setStyle(Paint.Style.FILL);
+        sideBg.setColor(0x990E1417);   // 半透明深底，压住底下的圆环/刻度
 
         // 不用硬件层，避免 ATAK 的 Pane 里出现采样错位
         setLayerType(LAYER_TYPE_SOFTWARE, null);
@@ -131,6 +150,13 @@ public class SkyPlotView extends View {
         this.toleranceDeg = deg;
     }
 
+    /** 侧边信息（星历年龄、跟踪数），在圆环两侧空白处绘制。warn=true 用琥珀色。 */
+    public void setSideInfo(String age, String count, boolean warn) {
+        this.sideAge = age == null ? "" : age;
+        this.sideCount = count == null ? "" : count;
+        this.sideWarn = warn;
+    }
+
     public double lastOffAxisDeg() {
         return lastOffAxis;
     }
@@ -154,7 +180,8 @@ public class SkyPlotView extends View {
 
         float cx = w / 2f;
         float cy = h / 2f;
-        float rMax = Math.min(w, h) * 0.47f - 5 * dp;
+        // 留出方位字母的空间：N/S 画在 rMax+9dp，若占满高度会被裁掉
+        float rMax = Math.min(w, h) * 0.40f - 4 * dp;
 
         // 圆环：0 / 30 / 60 仰角
         canvas.drawCircle(cx, cy, rMax, ring);
@@ -174,8 +201,8 @@ public class SkyPlotView extends View {
 
             if (a % 90 == 0) {
                 String t = a == 0 ? "N" : a == 90 ? "E" : a == 180 ? "S" : "W";
-                float lx = (float) (cx + Math.sin(rad) * (rMax + 12 * dp));
-                float ly = (float) (cy - Math.cos(rad) * (rMax + 12 * dp));
+                float lx = (float) (cx + Math.sin(rad) * (rMax + 9 * dp));
+                float ly = (float) (cy - Math.cos(rad) * (rMax + 9 * dp));
                 canvas.drawText(t, lx, ly + 4 * dp, label);
             }
         }
@@ -204,10 +231,12 @@ public class SkyPlotView extends View {
         // 卫星点与尾迹
         float bestOffAxis = Float.MAX_VALUE;
         boolean anyAligned = false;
+        boolean anyBelowHorizon = false;
 
         for (SatEntry e : sats) {
             SatState s = e.state;
             if (s == null) continue;
+            if (s.el <= 0) anyBelowHorizon = true;
 
             double el = Math.max(-5.0, Math.min(90.0, s.el));
             double r = rMax * clamp((90 - el) / 90.0);
@@ -282,6 +311,38 @@ public class SkyPlotView extends View {
             lastAligned = false;
         }
         lastAligned = anyAligned;
+
+        // 焦点星在地平线下时在圆心下方给一行醒目的提示
+        // （此时卫星点被钉在圆环边缘且压暗，光看点容易以为插件没数据）
+        if (anyBelowHorizon) {
+            canvas.drawText("在地平线下", cx, cy + 22 * dp, belowLabel);
+        }
+
+        // 侧边信息：星历年龄 + 跟踪数，统一放天空图左上角。
+        // 字号 12dp 加粗 + 半透明圆角底垫，确保与方位刻度/卫星尾迹重叠时也清晰可读。
+        String[] info = {sideAge, sideCount};
+        float lineH = 15f * dp;
+        sideText.setColor(sideWarn ? 0xFFFFB74D : 0xFF8A9299);
+        sideText.setTextAlign(Paint.Align.LEFT);
+        float x = 6f * dp;
+        float firstBaseline = 21f * dp;
+
+        float maxW = 0f;
+        for (String ln : info) {
+            if (!ln.isEmpty()) maxW = Math.max(maxW, sideText.measureText(ln));
+        }
+        if (maxW > 0f) {
+            float pad = 5f * dp;
+            canvas.drawRoundRect(
+                    x - pad, firstBaseline - 13f * dp,
+                    x + maxW + pad, firstBaseline + lineH + 1f * dp,
+                    5f * dp, 5f * dp, sideBg);
+        }
+        float y = firstBaseline;
+        for (String ln : info) {
+            if (!ln.isEmpty()) canvas.drawText(ln, x, y, sideText);
+            y += lineH;
+        }
     }
 
     private static double clamp(double v) {

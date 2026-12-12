@@ -20,8 +20,7 @@
             android:singleLine="true"
             android:text="全部卫星"
             android:textColor="#25D9D9"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/btnBack"

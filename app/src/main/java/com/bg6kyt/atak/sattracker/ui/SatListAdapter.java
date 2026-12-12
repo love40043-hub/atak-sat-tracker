@@ -3,10 +3,8 @@ package com.bg6kyt.atak.sattracker.ui;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
-import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
@@ -75,10 +73,28 @@ public class SatListAdapter extends BaseAdapter {
         }
     }
 
+    /** 数据身份指纹：只在「哪几颗、显隐状态」变化时才变，仰角/方位等数值不计入。 */
+    private long dataSig = -1;
+
+    private static long signature(List<SatEntry> list) {
+        if (list == null) return 0;
+        long s = 0;
+        for (SatEntry e : list) {
+            s = s * 31 + e.catnum;
+            s = s * 31 + (e.showOnMap ? 1 : 0);
+        }
+        return s;
+    }
+
     public void setData(List<SatEntry> list) {
+        long sig = signature(list);
+        boolean same = (sig == dataSig);
+        dataSig = sig;
+        // SatEntry 是同一批对象，替换引用即可拿到最新数值；内容没变时不 notify，
+        // 否则每秒的 notifyDataSetChanged 会打断 ListView 的滚动/惯性滑动。
         data.clear();
         if (list != null) data.addAll(list);
-        notifyDataSetChanged();
+        if (!same) notifyDataSetChanged();
     }
 
     public void setSelected(int index) {
@@ -88,6 +104,33 @@ public class SatListAdapter extends BaseAdapter {
 
     public int selected() {
         return selected;
+    }
+
+    /**
+     * 只刷新屏幕上可见的几行数值，不 notifyDataSetChanged()，因此不会打断滚动。
+     * 每秒的仰角/方位刷新走这里；数据集本身没变时 setData 不通知，靠这个方法更新显示。
+     */
+    public void refreshVisibleRows(android.widget.ListView lv) {
+        if (lv == null) return;
+        int first = lv.getFirstVisiblePosition();
+        int last = lv.getLastVisiblePosition();
+        for (int pos = first; pos <= last && pos < data.size(); pos++) {
+            View child = lv.getChildAt(pos - first);
+            if (child == null) continue;
+            ViewHolder h = (ViewHolder) child.getTag();
+            if (h == null) continue;
+            SatEntry e = data.get(pos);
+            h.pos = pos;
+            h.name.setText(e.name);
+            boolean isFocus = pos == selected;
+            h.bar.setBackgroundColor(isFocus ? SkyPlotView.COLOR_CYAN : 0x00000000);
+            child.setBackgroundColor(isFocus ? 0x2425D9D9 : 0x00000000);
+            if (mode == MODE_WATCH) {
+                bindWatch(h, e, e.state, pos);
+            } else {
+                bindAll(h, e, e.state, pos);
+            }
+        }
     }
 
     public void setOnRowAction(OnRowAction a) {
@@ -124,7 +167,10 @@ public class SatListAdapter extends BaseAdapter {
         h.pos = position;
 
         h.name.setText(e.name);
-        h.bar.setBackgroundColor(position == selected ? SkyPlotView.COLOR_CYAN : 0x00000000);
+        // 焦点星（= 天空图正在画的那颗）整行高亮，和天空图一一对应
+        boolean isFocus = position == selected;
+        h.bar.setBackgroundColor(isFocus ? SkyPlotView.COLOR_CYAN : 0x00000000);
+        convert.setBackgroundColor(isFocus ? 0x2425D9D9 : 0x00000000);
 
         if (mode == MODE_WATCH) {
             bindWatch(h, e, s, position);
@@ -141,17 +187,17 @@ public class SatListAdapter extends BaseAdapter {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         int padH = (int) (6 * density);
-        row.setPadding(padH, (int) (3 * density), padH, (int) (3 * density));
-        row.setMinimumHeight((int) (38 * density));
+        row.setPadding(padH, (int) (2 * density), padH, (int) (2 * density));
+        row.setMinimumHeight((int) (33 * density));
 
         TextView bar = new TextView(ctx);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams((int) (3 * density), -2);
         barLp.rightMargin = (int) (6 * density);
         bar.setLayoutParams(barLp);
-        bar.setMinHeight((int) (26 * density));
+        bar.setMinHeight((int) (24 * density));
 
         ImageView icon = new ImageView(ctx);
-        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams((int) (17 * density), (int) (17 * density));
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams((int) (16 * density), (int) (16 * density));
         icon.setLayoutParams(icLp);
         icon.setImageDrawable(tintedIcon(SkyPlotView.COLOR_CYAN));
 
@@ -162,13 +208,12 @@ public class SatListAdapter extends BaseAdapter {
         col.setLayoutParams(colLp);
 
         TextView name = new TextView(ctx);
-        name.setTextSize(12.5f);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextSize(11.5f);
         name.setSingleLine(true);
         name.setTextColor(0xFFE6EDF0);
 
         TextView sub = new TextView(ctx);
-        sub.setTextSize(8.5f);
+        sub.setTextSize(8f);
         sub.setSingleLine(true);
         sub.setTextColor(0xFF889199);
 
@@ -191,8 +236,7 @@ public class SatListAdapter extends BaseAdapter {
         hdr.setGravity(Gravity.END);
 
         TextView value = new TextView(ctx);
-        value.setTextSize(13f);
-        value.setTypeface(Typeface.DEFAULT_BOLD);
+        value.setTextSize(12f);
         value.setSingleLine(true);
         value.setTextColor(0xFF9FB0B6);
         value.setGravity(Gravity.END);
@@ -249,7 +293,9 @@ public class SatListAdapter extends BaseAdapter {
             h.value.setText(String.format(Locale.US, "%d° · %d°",
                     Math.round(s.el), Math.round(s.az)));
         }
-        h.value.setTextColor(above && e.showOnMap ? SkyPlotView.COLOR_CYAN : 0xFF666E73);
+        h.value.setTextColor(position == selected
+                ? SkyPlotView.COLOR_CYAN
+                : (above && e.showOnMap ? SkyPlotView.COLOR_CYAN : 0xFF666E73));
 
         if (h.flag != null) {
             h.flag.setText(e.showOnMap ? "☑" : "☐");
@@ -257,7 +303,8 @@ public class SatListAdapter extends BaseAdapter {
         }
 
         if (position == selected) {
-            h.name.setTextColor(Color.WHITE);
+            // 焦点星：名称用青色加亮，和天空图/状态栏呼应
+            h.name.setTextColor(SkyPlotView.COLOR_CYAN);
         } else {
             // 地图上已隐藏的，整行文字压暗，一眼能分出来
             h.name.setTextColor(e.showOnMap ? 0xFFE6EDF0 : 0xFF7A8288);
@@ -271,17 +318,17 @@ public class SatListAdapter extends BaseAdapter {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         int padH = (int) (6 * density);
-        row.setPadding(padH, (int) (3 * density), padH, (int) (3 * density));
-        row.setMinimumHeight((int) (38 * density));
+        row.setPadding(padH, (int) (2 * density), padH, (int) (2 * density));
+        row.setMinimumHeight((int) (33 * density));
 
         TextView bar = new TextView(ctx);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams((int) (3 * density), -2);
         barLp.rightMargin = (int) (6 * density);
         bar.setLayoutParams(barLp);
-        bar.setMinHeight((int) (26 * density));
+        bar.setMinHeight((int) (24 * density));
 
         ImageView icon = new ImageView(ctx);
-        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams((int) (19 * density), (int) (19 * density));
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams((int) (17 * density), (int) (17 * density));
         icon.setLayoutParams(icLp);
 
         LinearLayout col = new LinearLayout(ctx);
@@ -291,13 +338,12 @@ public class SatListAdapter extends BaseAdapter {
         col.setLayoutParams(colLp);
 
         TextView name = new TextView(ctx);
-        name.setTextSize(12.5f);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextSize(11.5f);
         name.setSingleLine(true);
         name.setTextColor(0xFFE6EDF0);
 
         TextView sub = new TextView(ctx);
-        sub.setTextSize(8.5f);
+        sub.setTextSize(8f);
         sub.setSingleLine(true);
         sub.setTextColor(0xFF7A8288);
 
@@ -345,7 +391,7 @@ public class SatListAdapter extends BaseAdapter {
             h.flag.setTextColor(e.tracked ? SkyPlotView.COLOR_CYAN : 0xFF666E73);
         }
         h.name.setTextColor(e.tracked
-                ? (position == selected ? Color.WHITE : 0xFFE6EDF0)
+                ? (position == selected ? SkyPlotView.COLOR_CYAN : 0xFFE6EDF0)
                 : 0xFF8A9299);
         if (h.icon != null) {
             h.icon.setImageDrawable(tintedIcon(e.tracked ? SkyPlotView.COLOR_CYAN : 0xFF5A6266));

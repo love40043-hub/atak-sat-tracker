@@ -8,61 +8,96 @@
     android:orientation="vertical"
     android:padding="8dp">
 
-    <LinearLayout
+    <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:minHeight="26dp">
 
         <TextView
             android:id="@+id/tvTitle"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
+            android:layout_alignParentLeft="true"
+            android:layout_centerVertical="true"
+            android:layout_marginRight="5dp"
             android:singleLine="true"
             android:text="卫星追踪"
             android:textColor="#25D9D9"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvWatched"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginRight="4dp"
-            android:singleLine="true"
-            android:text="监控 0/5"
-            android:textColor="#8A9299"
-            android:textSize="10sp" />
-
-        <!-- 星历与数据（低频设置）收进标题栏，省下一整行按钮高度 -->
-        <TextView
-            android:id="@+id/btnEphem"
-            android:layout_width="30dp"
-            android:layout_height="26dp"
-            android:layout_marginRight="4dp"
-            android:background="#1F25D9D9"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:singleLine="true"
-            android:text="⚙"
-            android:textColor="#25D9D9"
             android:textSize="13sp" />
 
-        <TextView
-            android:id="@+id/btnMode"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="#1F25D9D9"
-            android:paddingLeft="8dp"
-            android:paddingTop="3dp"
-            android:paddingRight="8dp"
-            android:paddingBottom="3dp"
+            android:layout_alignParentRight="true"
+            android:layout_centerVertical="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvWatched"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginRight="4dp"
+                android:singleLine="true"
+                android:text="0/5"
+                android:textColor="#8A9299"
+                android:textSize="9sp" />
+
+            <!-- 星历与数据（低频设置）收进标题栏，省下一整行按钮高度 -->
+            <TextView
+                android:id="@+id/btnEphem"
+                android:layout_width="30dp"
+                android:layout_height="26dp"
+                android:layout_marginRight="4dp"
+                android:background="#1F25D9D9"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:text="⚙"
+                android:textColor="#25D9D9"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnMode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="#1F25D9D9"
+                android:paddingLeft="5dp"
+                android:paddingTop="2dp"
+                android:paddingRight="5dp"
+                android:paddingBottom="2dp"
+                android:singleLine="true"
+                android:text="北向上"
+                android:textColor="#25D9D9"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- 实时方位：整行正中，与下方方位尺指针上下对齐。最后声明使其绘制在最上层，
+             避免「设备朝上」变宽后盖住数字。 -->
+        <TextView
+            android:id="@+id/tvHeading"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_centerHorizontal="true"
+            android:layout_centerVertical="true"
+            android:background="@drawable/heading_box"
+            android:includeFontPadding="false"
+            android:paddingLeft="5dp"
+            android:paddingTop="1dp"
+            android:paddingRight="5dp"
+            android:paddingBottom="1dp"
             android:singleLine="true"
-            android:text="北向上"
+            android:text="--°"
             android:textColor="#25D9D9"
-            android:textSize="11sp" />
-    </LinearLayout>
+            android:textSize="10sp" />
+    </RelativeLayout>
+
+    <!-- 活动方位尺：整行宽度，刻度随设备方位滚动，中央指针指当前朝向 -->
+    <com.bg6kyt.atak.sattracker.ui.CompassRulerView
+        android:id="@+id/compassRuler"
+        android:layout_width="match_parent"
+        android:layout_height="18dp"
+        android:layout_marginTop="2dp" />
 
     <TextView
         android:id="@+id/tvInfo"
@@ -72,14 +107,34 @@
         android:maxLines="2"
         android:text="TLE 未知"
         android:textColor="#8A9299"
-        android:textSize="10sp" />
+        android:textSize="10sp"
+        android:visibility="gone" />
 
-    <com.bg6kyt.atak.sattracker.ui.SkyPlotView
-        android:id="@+id/skyPlot"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="4dp"
-        android:layout_weight="1.6" />
+        android:layout_weight="1.9"
+        android:orientation="horizontal">
+
+        <!-- 左侧对称占位：宽度与右侧仰角尺一致，抵消其挤占，使天空图控件水平居中。
+             这样天空图圆心（设备方块）回到整行中线，与上方方位尺中央三角、
+             顶部实时方位读数框三者共线。改尺宽时请同步改这里。 -->
+        <View
+            android:layout_width="46dp"
+            android:layout_height="match_parent" />
+
+        <com.bg6kyt.atak.sattracker.ui.SkyPlotView
+            android:id="@+id/skyPlot"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1" />
+
+        <com.bg6kyt.atak.sattracker.ui.ElevationRulerView
+            android:id="@+id/elevationRuler"
+            android:layout_width="46dp"
+            android:layout_height="match_parent" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/tvStatus"

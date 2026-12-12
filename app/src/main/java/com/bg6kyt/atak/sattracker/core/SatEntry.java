@@ -10,7 +10,7 @@ public final class SatEntry {
     /** TLE 历元儒略日，避免每帧重算 */
     public final double epochJd;
 
-    /** 是否参与计算与显示（默认不选，用面板上的「全选」一次性打开） */
+    /** 是否加入监控列表（最多 5 颗；在「全部卫星」页勾选加入，取消则移出） */
     public boolean tracked = false;
     /** 是否在地图上显示（标记/轨迹/覆盖圈）；false 只是隐藏地图元素，仍留在监控列表里 */
     public boolean showOnMap = true;

@@ -31,7 +31,7 @@ public final class SatState {
         return el > 0.0;
     }
 
-    /** 轨道周期（分钟）超过 225 视为深空，SGP4 精度不足。 */
+    /** 肉眼可见条件：处于日照、且相对观测者仰角超过 10°。 */
     public boolean isVisibleByEye() {
         return sunlit && el > 10.0;
     }

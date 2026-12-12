@@ -252,9 +252,9 @@ public final class SatStore {
             fos.getFD().sync();
             fos.close();
             fos = null;
-            if (target.exists() && !target.delete()) {
-                // 删除失败也继续尝试改名，部分文件系统支持覆盖
-            }
+            // POSIX/Android 的 rename 是原子替换：目标存在时直接覆盖。
+            // 绝不能先 delete 再 rename —— 那两步之间目标不存在，rename 一旦失败
+            // （权限/文件系统抖动）旧档就丢了，finally 还会清掉 tmp，等于两份全没。
             return tmp.renameTo(target);
         } catch (Exception e) {
             return false;
