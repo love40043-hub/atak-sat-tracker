@@ -206,7 +206,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             if (isLocalSource()) return;
             long now = System.currentTimeMillis();
             if (now - lastAutoMs < 30L * 60 * 1000L) return;
-            long ts = lab.store().readMeta().optLong("lastUpdateMs", 0);
+            long ts = lab.store().readMetaCached().optLong("lastUpdateMs", 0);
             if (ts > 0 && now - ts < AUTO_REFRESH_MS) return;
             lastAutoMs = now;
             doUpdateNow(true);
@@ -478,7 +478,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private void updateEphemInfo() {
         if (tvEphemCount == null) return;
         List<SatEntry> all = lab.snapshot();
-        JSONObject m = lab.store().readMeta();
+        JSONObject m = lab.store().readMetaCached();
         long ts = m.optLong("lastUpdateMs", 0);
 
         tvEphemCount.setText(all.size() + " 颗");
@@ -785,7 +785,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
 
         long tleMs = 0;
         try {
-            JSONObject m = lab.store().readMeta();
+            JSONObject m = lab.store().readMetaCached();
             tleMs = m.optLong("lastUpdateMs", 0);
         } catch (Exception ignored) {
         }
@@ -1224,17 +1224,20 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
 
 
     private void doUpdateNow(final boolean quiet) {
-        JSONObject meta = lab.store().readMeta();
-        final String etag = meta.optString("etag", "");
-        final String lm = meta.optString("lastModified", "");
         final String[] pair = sourcePair();
         final String url = pair[0];
         final String url2 = pair[1].equalsIgnoreCase(pair[0]) ? "" : pair[1];
         final List<Integer> keep = new ArrayList<>();
         for (SatEntry e : lab.snapshot()) if (e.tracked) keep.add(e.catnum);
 
-        // 主源 + 补充源（补充源只补主源里没有的 NORAD），两个源都能是 TLE 或 OMM
+        // 读 meta、网络请求、TLE 解析、备份拷贝、写盘 + fsync 全放后台；
+        // 主线程只留 Toast 和界面刷新，避免一次更新卡住一帧以上。
         new Thread(() -> {
+            JSONObject meta = lab.store().readMeta();
+            final String etag = meta.optString("etag", "");
+            final String lm = meta.optString("lastModified", "");
+
+            // 主源 + 补充源（补充源只补主源里没有的 NORAD），两个源都能是 TLE 或 OMM
             TleUpdater.Result r1 = TleUpdater.looksLikeOmm(url)
                     ? TleUpdater.doFetchOmm(url) : TleUpdater.doFetch(url, etag, lm);
             if (!r1.ok) {
@@ -1270,18 +1273,25 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             final String etag1 = r1.etag;
             final String lm1 = r1.lastModified;
 
-            ui.post(() -> {
-                if (lab.store().saveText(fb, url, etag1, lm1)) {
-                    int n = lab.load(lab.store().loadText());
-                    int back = 0;
-                    for (SatEntry e : lab.snapshot()) {
-                        if (back >= MAX_TRACKED) break;
-                        if (keep.contains(e.catnum)) {
-                            e.tracked = true;
-                            back++;
-                        }
+            final boolean saved = lab.store().saveText(fb, url, etag1, lm1);
+            final int n;
+            if (saved) {
+                n = lab.load(lab.store().loadText());
+                int back = 0;
+                for (SatEntry e : lab.snapshot()) {
+                    if (back >= MAX_TRACKED) break;
+                    if (keep.contains(e.catnum)) {
+                        e.tracked = true;
+                        back++;
                     }
-                    lab.persistTracked();
+                }
+                lab.persistTracked();
+            } else {
+                n = 0;
+            }
+
+            ui.post(() -> {
+                if (saved) {
                     page = 0;
                     rebuildPage();
                     updateAllLabel();
@@ -1423,7 +1433,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private void showSourceDialog() {
         final Context dc = dialogContext();
         float dp = dc.getResources().getDisplayMetrics().density;
-        JSONObject m = lab.store().readMeta();
+        JSONObject m = lab.store().readMetaCached();
         long ts = m.optLong("lastUpdateMs", 0);
         String when = ts == 0 ? "从未更新"
                 : new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(ts));

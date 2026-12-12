@@ -5,6 +5,7 @@ import android.content.Context;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 计算中枢：持有卫星表、观测点，负责单点解算、整圈轨迹、覆盖圈、过境预报。
@@ -70,7 +71,11 @@ public final class SatLab {
     }
 
     /**
-     * 合并一段 TLE：编号相同的用新数据替换，其余保留。
+     * 合并一段 TLE：判重规则与在线更新的 mergeTle 保持一致。
+     * 同一颗星跨星历库可能换过 NORAD 编号（JAMX01 在 bh3hni 是 98248、
+     * Space-Track 新版是 100470），所以优先按国际编号 objectId 匹配，
+     * 该字段没填时才回退 catnum。冲突时保留历元较新的一条，
+     * 且不让 "OBJECT X" 之类的占位名顶掉正经名字。
      *
      * @return {新增颗数, 更新颗数}
      */
@@ -78,15 +83,14 @@ public final class SatLab {
         List<Tle> list = Tle.parseAll(text);
         int added = 0, updated = 0;
         for (Tle t : list) {
+            int idx = findIndex(t);
+            if (idx >= 0) {
+                SatEntry old = entries.get(idx);
+                if (Astro.tleEpochJd(t) + 1e-9 < old.epochJd) continue;  // 旧星历不覆盖新
+                if (isPlaceholder(t.name) && !isPlaceholder(old.tle.name)) t.name = old.tle.name;
+            }
             SatEntry e = new SatEntry(t);
             if (!e.valid()) continue;
-            int idx = -1;
-            for (int i = 0; i < entries.size(); i++) {
-                if (entries.get(i).catnum == e.catnum) {
-                    idx = i;
-                    break;
-                }
-            }
             if (idx >= 0) {
                 entries.set(idx, e);
                 updated++;
@@ -98,6 +102,26 @@ public final class SatLab {
         Collections.sort(entries, (a, b) -> a.name.compareToIgnoreCase(b.name));
         restoreTracked();
         return new int[]{added, updated};
+    }
+
+    /** 与在线合并一致的判重：国际编号优先，缺失时回退 NORAD 编号。 */
+    private int findIndex(Tle t) {
+        String oid = t.objectId();
+        if (!oid.isEmpty()) {
+            for (int i = 0; i < entries.size(); i++) {
+                if (oid.equals(entries.get(i).tle.objectId())) return i;
+            }
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).catnum == t.satnum) return i;
+        }
+        return -1;
+    }
+
+    private static boolean isPlaceholder(String n) {
+        if (n == null) return true;
+        String s = n.trim().toUpperCase(Locale.US);
+        return s.isEmpty() || s.startsWith("OBJECT ") || s.startsWith("TBA -");
     }
 
     // ---------------- 跟踪清单（跨重启保留） ----------------

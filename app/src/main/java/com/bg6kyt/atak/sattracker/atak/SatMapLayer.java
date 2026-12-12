@@ -90,6 +90,10 @@ public class SatMapLayer {
             m.setMetaString("__sat_range", fmt(s.rangeKm));
             m.setMetaString("__sat_sunlit", s.sunlit ? "1" : "0");
             m.setMetaString("__sat_tleage", String.format(Locale.US, "%.1f", e.tleAgeDays(nowMs)));
+            // 高度/速度原先只在 createMarker 写一次，之后一直停在首帧数值；
+            // 与 az/el/range 一样每次刷新都写，外部插件或网关读到的才是当前值。
+            m.setMetaString("__sat_alt", fmt(s.altKm));
+            m.setMetaString("__sat_vel", fmt(s.speedKmS));
         }
     }
 

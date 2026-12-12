@@ -225,6 +225,29 @@ public final class SatStore {
         return new JSONObject();
     }
 
+    /** meta.json 每次写盘后失效，30 秒兜底重读一次，外部手工替换文件也能生效。 */
+    private static final long META_CACHE_TTL_MS = 30_000L;
+    private volatile JSONObject metaCache;
+    private volatile long metaCacheMs;
+
+    /**
+     * 给每秒刷新的 UI 用：复用内存副本，避免主线程反复读磁盘。
+     * 调用方只读（optLong/optString），不要修改返回的对象。
+     */
+    public JSONObject readMetaCached() {
+        long now = System.currentTimeMillis();
+        JSONObject c = metaCache;
+        if (c != null && now - metaCacheMs < META_CACHE_TTL_MS) return c;
+        JSONObject m = readMeta();
+        metaCache = m;
+        metaCacheMs = now;
+        return m;
+    }
+
+    private void invalidateMeta() {
+        metaCache = null;
+    }
+
     /** 把当前主存档同步一份到共享目录，失败静默。 */
     public void copyToShared() {
         String s = readFile(mainFile());
@@ -255,7 +278,9 @@ public final class SatStore {
             // POSIX/Android 的 rename 是原子替换：目标存在时直接覆盖。
             // 绝不能先 delete 再 rename —— 那两步之间目标不存在，rename 一旦失败
             // （权限/文件系统抖动）旧档就丢了，finally 还会清掉 tmp，等于两份全没。
-            return tmp.renameTo(target);
+            boolean ok = tmp.renameTo(target);
+            if (ok && META.equals(target.getName())) invalidateMeta();
+            return ok;
         } catch (Exception e) {
             return false;
         } finally {

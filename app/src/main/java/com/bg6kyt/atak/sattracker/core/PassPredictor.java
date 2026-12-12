@@ -59,6 +59,7 @@ public final class PassPredictor {
             if (prevEl > 0 && el <= 0 && cur != null) {
                 cur.losMs = bisect(e, obsLat, obsLon, obsAltKm, prevT, t);
                 cur.azLos = azAt(e, obsLat, obsLon, obsAltKm, cur.losMs);
+                refinePeak(cur, e, obsLat, obsLon, obsAltKm, stepMs);
                 out.add(cur);
                 cur = null;
                 if (out.size() >= maxOut) return out;
@@ -72,9 +73,39 @@ public final class PassPredictor {
         if (cur != null && cur.aosMs > 0) {
             cur.losMs = endMs;
             cur.azLos = azAt(e, obsLat, obsLon, obsAltKm, endMs);
+            refinePeak(cur, e, obsLat, obsLon, obsAltKm, stepMs);
             out.add(cur);
         }
         return out;
+    }
+
+    /**
+     * 峰值细化：30 秒采样只能把 TCA 定到 ±15 秒，最大仰角也偏低。
+     * 取峰值点前后各一个采样点做抛物线插值，把顶点解到秒级。
+     * 只多算 3 次 SGP4；仅在开口向下、顶点落在三点区间内时才采用，
+     * 否则（峰值被 AOS/LOS 截断）保留原采样值。
+     */
+    private static void refinePeak(Pass p, SatEntry e, double lat, double lon, double alt,
+                                   long stepMs) {
+        if (p == null || p.tcaMs <= 0) return;
+        long h = stepMs;
+        long t = p.tcaMs;
+        double y0 = elAt(e, lat, lon, alt, t - h);
+        double y1 = elAt(e, lat, lon, alt, t);
+        double y2 = elAt(e, lat, lon, alt, t + h);
+        if (y0 < -89 || y1 < -89 || y2 < -89) return;   // propagate 失败
+        double denom = y0 - 2 * y1 + y2;                 // = 2a
+        if (denom >= -1e-9) return;                       // 不是开口向下的峰
+        double x = (y0 - y2) / (2.0 * denom);             // 归一化顶点，应在 [-1,1]
+        if (x < -1 || x > 1) return;
+        double a = denom / 2.0;
+        double b = (y2 - y0) / 2.0;
+        double peak = a * x * x + b * x + y1;
+        if (peak < y1) return;
+        long nt = t + Math.round(x * h);
+        p.tcaMs = nt;
+        p.maxEl = peak;
+        p.azTca = azAt(e, lat, lon, alt, nt);
     }
 
     /** 在 [t0,t1] 内二分找仰角过零点。 */
