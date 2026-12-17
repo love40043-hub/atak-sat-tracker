@@ -1,0 +1,39 @@
+TPP 源码包 1.2.9 校验记录（2026-12-17）
+zip: ATAK-SatTracker-1.2.9-5.6.0-source-clean.zip  351920 B
+SHA-256: 6d25f61817e9c463e106f5bc52bd05ee71d30f0a9dc8b6e69c8be7d36f20e046
+顶层目录: ATAK-SatTracker/   打包文件数: 59
+
+版本断言: build.gradle PLUGIN_VERSION = 1.2.9，versionCode 11209；
+          README 当前版本同步 1.2.9；RELEASE-1.2.9.md 在包内。
+          面板页脚版本号动态读 BuildConfig.PLUGIN_VERSION，无硬编码残留。
+
+生成方式: 仓库工作区全量文件（含 1.2.9 联动改动与未跟踪新文件），
+          按 TPP 规范剔除 .git/、build/、.gradle/、.takdev/、app/libs/、
+          local.properties、keystore.properties*、signing/、submission/、
+          根目录历史 zip 与 *.apk/*.jks 后打包；gradlew 打 0100755 权限位。
+
+结构检查（全部通过）:
+  gradlew / gradlew.bat / gradle-wrapper.jar / atak-gradle-takdev.jar 存在
+  build.gradle / settings.gradle / app/src/main/assets/plugin.xml 存在
+  assets/sat_freqs.json（58 星 / 139 频率档）在包内
+  SatGuardBroadcaster.java / SatGuardPrefs.java / SelfMarkerUtil.java 在包内
+  SatFreqCatalog.java / SatFreqProfile.java / CloudSatData.java 在包内
+  RELEASE-1.2.9.md 在包内
+  顶层目录唯一 = ATAK-SatTracker；排除项 app/libs/ release/ .git/ .takdev/ 均无残留
+
+包含的本版改动（相对 1.2.2）:
+  - 卫星↔APRS 联动事件桥：覆盖进入 0°/离开 −1.5° + 3s 防抖，过境唯一键 catnum@AOS
+  - 进程内广播 ENTER_SAT_GUARD_PREP / SAT_DOPPLER / EXIT_SAT_GUARD
+  - Doppler 每秒 RX/TX = 基准×(1∓vr/c)，c=299792.458 km/s
+  - 卫星侧「APRS 连通」开关（持久化在 ATAK 宿主 MapView Context）
+  - 无定位时星下点照常显示：站心量置 NaN、UI NaN 保护、isCovered 用 isFinite 跳过
+
+独立重建编译（本次实测 2026-12-17）:
+  解压到全新目录，只补 app/libs/atak-civ/main.jar + android_keystore + local.properties
+  模拟 TPP 环境，./gradlew assembleCivDebug -PlocalDev=true --offline → BUILD SUCCESSFUL，
+  35 actionable tasks 全部执行。该 APK 仅为验证产物，不是发行包。
+
+提交与签名顺序: tak.gov 插件门户登记证书 SHA-256 / 申请白名单 →
+  本 zip 推进 TPP 源码仓触发云编译 → 拿回 APK 用 tools/sign-release.ps1
+  以发行密钥重签 → 上传 APK 走白名单审核。
+  发行密钥（release-keystore.jks）与 keystore.properties 不入库，本包也不含。

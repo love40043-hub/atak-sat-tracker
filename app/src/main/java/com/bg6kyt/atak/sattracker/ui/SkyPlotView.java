@@ -50,9 +50,10 @@ public class SkyPlotView extends View {
     private final Paint sideText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sideBg = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    /** 侧边信息：星历年龄 + 跟踪数，从监控页顶部挪过来 */
+    /** 侧边信息：星历年龄 + 跟踪数 + 焦点星的激活频率档 */
     private String sideAge = "";
     private String sideCount = "";
+    private String sideFreq = "";
     private boolean sideWarn = false;
 
     private List<SatEntry> sats = new ArrayList<>();
@@ -152,8 +153,14 @@ public class SkyPlotView extends View {
 
     /** 侧边信息（星历年龄、跟踪数），在圆环两侧空白处绘制。warn=true 用琥珀色。 */
     public void setSideInfo(String age, String count, boolean warn) {
+        setSideInfo(age, count, "", warn);
+    }
+
+    /** 三行版：多出的一行显示焦点星当前激活的频率档（没有档案时传空串）。 */
+    public void setSideInfo(String age, String count, String freq, boolean warn) {
         this.sideAge = age == null ? "" : age;
         this.sideCount = count == null ? "" : count;
+        this.sideFreq = freq == null ? "" : freq;
         this.sideWarn = warn;
     }
 
@@ -233,9 +240,16 @@ public class SkyPlotView extends View {
         boolean anyAligned = false;
         boolean anyBelowHorizon = false;
 
+        boolean stationDataUnavailable = false;
         for (SatEntry e : sats) {
             SatState s = e.state;
             if (s == null) continue;
+            // 无观测点：站心量是 NaN，天空图是站心视图，没有 az/el 就无从画，
+            // 跳过并提示，避免 NaN 坐标画出错位/尾迹。
+            if (!Double.isFinite(s.el) || !Double.isFinite(s.az)) {
+                stationDataUnavailable = true;
+                continue;
+            }
             if (s.el <= 0) anyBelowHorizon = true;
 
             double el = Math.max(-5.0, Math.min(90.0, s.el));
@@ -314,13 +328,19 @@ public class SkyPlotView extends View {
 
         // 焦点星在地平线下时在圆心下方给一行醒目的提示
         // （此时卫星点被钉在圆环边缘且压暗，光看点容易以为插件没数据）
-        if (anyBelowHorizon) {
+        if (stationDataUnavailable) {
+            canvas.drawText("未定位 · 无方位/仰角", cx, cy - 26 * dp, belowLabel);
+        } else if (anyBelowHorizon) {
             canvas.drawText("在地平线下", cx, cy + 22 * dp, belowLabel);
         }
 
-        // 侧边信息：星历年龄 + 跟踪数，统一放天空图左上角。
+        // 侧边信息：星历年龄 + 跟踪数 + 当前频率档，统一放天空图左上角。
         // 字号 12dp 加粗 + 半透明圆角底垫，确保与方位刻度/卫星尾迹重叠时也清晰可读。
-        String[] info = {sideAge, sideCount};
+        List<String> lines = new ArrayList<>();
+        if (!sideAge.isEmpty()) lines.add(sideAge);
+        if (!sideCount.isEmpty()) lines.add(sideCount);
+        if (!sideFreq.isEmpty()) lines.add(sideFreq);
+        String[] info = lines.toArray(new String[0]);
         float lineH = 15f * dp;
         sideText.setColor(sideWarn ? 0xFFFFB74D : 0xFF8A9299);
         sideText.setTextAlign(Paint.Align.LEFT);
@@ -335,7 +355,7 @@ public class SkyPlotView extends View {
             float pad = 5f * dp;
             canvas.drawRoundRect(
                     x - pad, firstBaseline - 13f * dp,
-                    x + maxW + pad, firstBaseline + lineH + 1f * dp,
+                    x + maxW + pad, firstBaseline + lineH * (info.length - 1) + 1f * dp,
                     5f * dp, 5f * dp, sideBg);
         }
         float y = firstBaseline;

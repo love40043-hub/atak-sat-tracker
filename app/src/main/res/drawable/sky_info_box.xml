@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 天空图左侧信息底垫：半透明深底，压住底下的圆环/刻度仍可读 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#C60E1417" />
+    <corners android:radius="3dp" />
+</shape>

@@ -195,15 +195,30 @@ public final class SatLab {
         return !Double.isNaN(obsLat) && !Double.isNaN(obsLon);
     }
 
+    /** 清除观测点（蓝箭头失效）：站心相关量随下一次 compute 变为 NaN，地图显示不受影响。 */
+    public synchronized void clearObserver() {
+        obsLat = Double.NaN;
+        obsLon = Double.NaN;
+        obsAltKm = 0.0;
+    }
+
     public double[] observer() {
         return new double[]{obsLat, obsLon, obsAltKm};
     }
 
-    /** 解算所有卫星的当前状态。 */
+    /**
+     * 解算所有卫星的当前状态。
+     *
+     * 分两层：
+     *  - 星下点/高度/速度/日照/ECEF 只依赖 TLE，与观测点无关，任何时候都算，
+     *    保证无定位时地图仍能画卫星位置与整圈轨迹；
+     *  - 方位角/仰角/斜距/径向速度依赖观测点，仅在 hasObserver() 时算，
+     *    否则置 NaN（UI 显示 "—"，联动侧 isCovered 用 isFinite 自动跳过）。
+     */
     public void compute(long nowMs) {
-        if (!hasObserver()) return;
         double jd = Astro.jdFromUnixMs(nowMs);
         double gmst = Astro.gmstRad(jd);
+        boolean haveObs = hasObserver();
         List<SatEntry> list = snapshot();
         for (SatEntry e : list) {
             if (!e.tracked) continue;
@@ -213,19 +228,35 @@ public final class SatLab {
 
             Vec3 ecef = Astro.temeToEcef(new Vec3(pv[0], pv[1], pv[2]), gmst);
             double[] geo = Astro.ecefToGeodetic(ecef);
-            double[] topo = Astro.topocentric(obsLat, obsLon, obsAltKm, ecef);
 
             SatState s = new SatState();
             s.lat = geo[0];
             s.lon = geo[1];
             s.altKm = geo[2];
-            s.az = topo[0];
-            s.el = topo[1];
-            s.rangeKm = topo[2];
             s.speedKmS = Math.sqrt(pv[3] * pv[3] + pv[4] * pv[4] + pv[5] * pv[5]);
             s.ecef = ecef;
             s.timeMs = nowMs;
             s.sunlit = Astro.isSunlit(ecef, nowMs);
+
+            if (haveObs) {
+                double[] topo = Astro.topocentric(obsLat, obsLon, obsAltKm, ecef);
+                s.az = topo[0];
+                s.el = topo[1];
+                s.rangeKm = topo[2];
+                // 径向速度 = 卫星 ECEF 速度在「观测者→卫星」视线方向的投影。
+                // 正=远离（接收频率降低），负=靠近（接收频率升高）。
+                Vec3 vEcef = Astro.temeVelToEcef(new Vec3(pv[3], pv[4], pv[5]), ecef, gmst);
+                Vec3 obsEcef = Astro.geodeticToEcef(obsLat, obsLon, obsAltKm);
+                Vec3 los = ecef.sub(obsEcef);
+                double r = los.norm();
+                s.rangeRateKmS = r > 1e-6 ? vEcef.dot(los.scale(1.0 / r)) : 0.0;
+            } else {
+                // 无观测点：站心量一律 NaN，绝不能用 0 充当，否则会被误判成"仰角 0°在地平线"
+                s.az = Double.NaN;
+                s.el = Double.NaN;
+                s.rangeKm = Double.NaN;
+                s.rangeRateKmS = Double.NaN;
+            }
             e.state = s;
         }
     }

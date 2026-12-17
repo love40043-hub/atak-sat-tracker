@@ -2,6 +2,7 @@ package com.bg6kyt.atak.sattracker.core;
 
 import android.content.Context;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -26,6 +27,12 @@ public final class SatStore {
     private static final String BAK = "satellites.tle.bak";
     private static final String META = "meta.json";
     private static final String ASSET = "satellites.tle";
+    /** 卫星频率档：本地只存“覆盖/新增”的档位，种子档始终从 APK 里读，升级不被旧档锁死 */
+    private static final String FREQS = "freqs.json";
+    private static final String FREQS_BAK = "freqs.json.bak";
+    private static final String FREQS_ASSET = "sat_freqs.json";
+    /** 云端卫星 manifest 快照的附加数据：别名、分类、频率档 */
+    private static final String CLOUD = "cloud.json";
     private static final String SHARED_DIR = "/sdcard/atak/tools/sattracker";
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
@@ -116,6 +123,131 @@ public final class SatStore {
         return atomicWrite(watchFile(), text == null ? "" : text);
     }
 
+    // ---------------- 卫星频率档位 ----------------
+
+    public File freqFile() {
+        return new File(dir, FREQS);
+    }
+
+    public File freqBackupFile() {
+        return new File(dir, FREQS_BAK);
+    }
+
+    public File freqSharedFile() {
+        try {
+            File d = new File(SHARED_DIR);
+            if (!d.exists() && !d.mkdirs()) return null;
+            return new File(d, FREQS);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 本地覆盖档；不存在时返回空串。种子档始终从 APK 里另读，两者不能混成一个文件。 */
+    public String loadFreqText() {
+        String s = readFile(freqFile());
+        return s == null ? "" : s;
+    }
+
+    /** APK 内置的 SatNOGS 种子档，每次都从资产读，不受本地覆盖文件影响。 */
+    public String loadSeedFreqText() {
+        String s = readAsset(FREQS_ASSET);
+        return s == null ? "" : s;
+    }
+
+    /** 保存用户覆盖档，写前先备份，失败保留上一版。 */
+    public boolean saveFreqText(String text) {
+        if (text == null) return false;
+        File f = freqFile();
+        if (f.exists() && f.length() > 0) {
+            try {
+                copy(f, freqBackupFile());
+            } catch (IOException ignored) {
+            }
+        }
+        return atomicWrite(f, text);
+    }
+
+    public boolean hasFreqBackup() {
+        String s = readFile(freqBackupFile());
+        return s != null && !s.trim().isEmpty();
+    }
+
+    public boolean restoreFreqBackup() {
+        String s = readFile(freqBackupFile());
+        if (s == null || s.trim().isEmpty()) return false;
+        return atomicWrite(freqFile(), s);
+    }
+
+    /** 把当前覆盖档同步到共享目录，便于拷走备份。 */
+    public void copyFreqToShared(String text) {
+        File f = freqSharedFile();
+        if (f == null || text == null) return;
+        atomicWrite(f, text);
+    }
+
+    // ---------------- 云端 manifest 快照附加数据 ----------------
+
+    public File cloudFile() {
+        return new File(dir, CLOUD);
+    }
+
+    /** 云端快照（别名/分类/频率档）；未拉过或文件损坏时返回空串。 */
+    public String loadCloudText() {
+        String s = readFile(cloudFile());
+        return s == null ? "" : s;
+    }
+
+    public boolean saveCloudText(String text) {
+        return text != null && atomicWrite(cloudFile(), text);
+    }
+
+    /**
+     * 把 cloud.json 里的 profiles 数组包装成 SatFreqCatalog 能吃的频率档文本。
+     * 这是「在线层」，优先级低于本地覆盖、高于 APK 内置种子。
+     */
+    public String loadCloudFreqText() {
+        try {
+            JSONObject root = new JSONObject(loadCloudText());
+            JSONArray p = root.optJSONArray("profiles");
+            if (p == null) return "";
+            JSONObject o = new JSONObject();
+            o.put("version", 1);
+            o.put("profiles", p);
+            return o.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** 每颗星的激活档写进 meta.json，键就是 NORAD 号。 */
+    public String activeFreqProfile(int catnum) {
+        try {
+            JSONObject a = readMetaCached().optJSONObject("activeFreqProfile");
+            return a == null ? "" : a.optString(String.valueOf(catnum), "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public void setActiveFreqProfile(int catnum, String profileId) {
+        try {
+            JSONObject m = readMeta();
+            JSONObject a = m.optJSONObject("activeFreqProfile");
+            if (a == null) {
+                a = new JSONObject();
+                m.put("activeFreqProfile", a);
+            }
+            if (profileId == null || profileId.trim().isEmpty()) {
+                a.remove(String.valueOf(catnum));
+            } else {
+                a.put(String.valueOf(catnum), profileId.trim());
+            }
+            atomicWrite(metaFile(), m.toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 共享目录里的副本路径，写不进去时返回 null。 */
     public File sharedFile() {
         try {
@@ -133,7 +265,7 @@ public final class SatStore {
     public String loadText() {
         String s = readFile(mainFile());
         if (s != null && s.trim().length() > 0) return s;
-        s = readAsset();
+        s = readAsset(ASSET);
         if (s != null && s.trim().length() > 0) {
             atomicWrite(mainFile(), s);
         }
@@ -312,27 +444,27 @@ public final class SatStore {
         }
     }
 
-    private String readAsset() {
+    private String readAsset(String name) {
         // 1) 插件自己的 assets
-        String s = readAssetFrom(ctx);
+        String s = readAssetFrom(ctx, name);
         if (s != null && s.trim().length() > 0) return s;
         // 2) 万一 ctx 被换成了宿主，再用 Application 试一次
         try {
             Context app = ctx.getApplicationContext();
             if (app != null && app != ctx) {
-                s = readAssetFrom(app);
+                s = readAssetFrom(app, name);
                 if (s != null && s.trim().length() > 0) return s;
             }
         } catch (Throwable ignored) {
         }
         // 3) 兜底：直接按 zip 条目从插件 APK 里解
-        return readAssetFromApk();
+        return readAssetFromApk(name);
     }
 
-    private static String readAssetFrom(Context c) {
+    private static String readAssetFrom(Context c, String name) {
         InputStream in = null;
         try {
-            in = c.getAssets().open(ASSET);
+            in = c.getAssets().open(name);
             return readAll(in);
         } catch (Exception e) {
             return null;
@@ -346,12 +478,12 @@ public final class SatStore {
         }
     }
 
-    private String readAssetFromApk() {
+    private String readAssetFromApk(String name) {
         java.util.zip.ZipFile zf = null;
         InputStream in = null;
         try {
             zf = new java.util.zip.ZipFile(ctx.getPackageCodePath());
-            java.util.zip.ZipEntry e = zf.getEntry("assets/" + ASSET);
+            java.util.zip.ZipEntry e = zf.getEntry("assets/" + name);
             if (e == null) return null;
             in = zf.getInputStream(e);
             return readAll(in);

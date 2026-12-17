@@ -108,6 +108,16 @@
                 android:text="上次更新 —"
                 android:textColor="#8A9299"
                 android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/tvCloudInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:maxLines="2"
+                android:text="云端快照 —"
+                android:textColor="#8A9299"
+                android:textSize="10sp" />
         </LinearLayout>
 
         <TextView
@@ -141,6 +151,71 @@
                 android:layout_height="wrap_content"
                 android:maxLines="2"
                 android:text="筛选、勾选要监控的卫星，最多 5 颗"
+                android:textColor="#8A9299"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rowEphemFreq"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="#1425D9D9"
+            android:orientation="vertical"
+            android:padding="8dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:text="卫星频率"
+                android:textColor="#25D9D9"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvFreqSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="3"
+                android:text="频率档案 —"
+                android:textColor="#8A9299"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="插件联动"
+            android:textColor="#8A9299"
+            android:textSize="10sp" />
+
+        <LinearLayout
+            android:id="@+id/rowAprsLink"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="#14FFFFFF"
+            android:orientation="vertical"
+            android:padding="8dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:text="APRS连通"
+                android:textColor="#E6EDF0"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvAprsLinkSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:maxLines="2"
+                android:text="与 APRS-IS-feed 插件联动 · 当前：关闭"
                 android:textColor="#8A9299"
                 android:textSize="9sp" />
         </LinearLayout>
@@ -203,6 +278,34 @@
                 android:layout_height="wrap_content"
                 android:maxLines="2"
                 android:text="本地 .txt / .tle，目录浏览选文件"
+                android:textColor="#8A9299"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <!-- 一键导入包：一个 JSON 同时带星历 TLE 和频率档 -->
+        <LinearLayout
+            android:id="@+id/rowEphemBundle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="#1425D9D9"
+            android:orientation="vertical"
+            android:padding="8dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:text="一键导入包（星历 + 频率）"
+                android:textColor="#25D9D9"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="2"
+                android:text="一个 JSON 同时导入卫星星历和频率档，选文件或粘贴"
                 android:textColor="#8A9299"
                 android:textSize="9sp" />
         </LinearLayout>

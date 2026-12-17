@@ -7,6 +7,10 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,6 +20,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.bg6kyt.atak.sattracker.core.Astro;
+import com.bg6kyt.atak.sattracker.core.CloudSatData;
 import com.bg6kyt.atak.sattracker.core.SatEntry;
 import com.bg6kyt.atak.sattracker.core.SatState;
 
@@ -46,6 +51,9 @@ public class SatListAdapter extends BaseAdapter {
 
         /** 监控页最右的勾选框：只控制地图上显不显示，不影响监控列表。 */
         void onToggleShowMap(int position);
+
+        /** 监控行长按 3 秒：打开这颗星的频率/模式档位选择器。 */
+        void onRowLongPress(int position);
     }
 
     private final Context ctx;
@@ -121,7 +129,7 @@ public class SatListAdapter extends BaseAdapter {
             if (h == null) continue;
             SatEntry e = data.get(pos);
             h.pos = pos;
-            h.name.setText(e.name);
+            h.name.setText(displayName(e));
             boolean isFocus = pos == selected;
             h.bar.setBackgroundColor(isFocus ? SkyPlotView.COLOR_CYAN : 0x00000000);
             child.setBackgroundColor(isFocus ? 0x2425D9D9 : 0x00000000);
@@ -131,6 +139,22 @@ public class SatListAdapter extends BaseAdapter {
                 bindAll(h, e, e.state, pos);
             }
         }
+    }
+
+    /**
+     * 按云端卫星的命名模式显示：主名用快照的 name（如 JAMX01），
+     * 后面跟灰色小字的别名首项（如 静安梦想星），占位名 OBJECT F 被跳过。
+     */
+    private CharSequence displayName(SatEntry e) {
+        String alias = CloudSatData.get().primaryAlias(e.catnum, e.name);
+        if (alias.isEmpty()) return e.name;
+        if (alias.length() > 14) alias = alias.substring(0, 13) + "…";
+        String text = e.name + "  " + alias;
+        SpannableString s = new SpannableString(text);
+        int from = e.name.length();
+        s.setSpan(new ForegroundColorSpan(0xFF889199), from, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new RelativeSizeSpan(0.8f), from, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
     }
 
     public void setOnRowAction(OnRowAction a) {
@@ -261,6 +285,7 @@ public class SatListAdapter extends BaseAdapter {
         row.addView(flag);
 
         ViewHolder h = new ViewHolder(bar, flag, icon, name, sub, value);
+        if (mode == MODE_WATCH) h.row = row;
         row.setTag(h);
         name.setTag(h);
         sub.setTag(h);
@@ -269,7 +294,55 @@ public class SatListAdapter extends BaseAdapter {
         flag.setTag(h);
         row.setOnClickListener(v -> tap(0, v));
         flag.setOnClickListener(v -> tap(3, v));
+        // 监控行长按 3 秒选频率：用 OnTouch + 延迟任务自己计时（系统长按只有 0.5 秒）。
+        // 监听挂在行本身（真正接收触摸的 View），不能挂在 ListView 上——行会消费事件。
+        attachLongPress(row);
         return row;
+    }
+
+    /** 给行装 3 秒长按：抬起/滑动超过 12px 取消；返回 false 不影响点击与滚动。 */
+    private void attachLongPress(final View row) {
+        row.setOnTouchListener((v, ev) -> {
+            int a = ev.getActionMasked();
+            final ViewHolder h = v.getTag() instanceof ViewHolder ? (ViewHolder) v.getTag() : null;
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                cancelLongPress(h);
+                if (h == null) return false;
+                final int pos = h.pos;
+                h.downX = ev.getX();
+                h.downY = ev.getY();
+                h.longPressPending = true;
+                h.longPressRunnable = () -> {
+                    h.longPressPending = false;
+                    h.longPressRunnable = null;
+                    try {
+                        if (action != null && pos >= 0 && pos < data.size()) {
+                            action.onRowLongPress(pos);
+                        }
+                    } catch (Throwable t) {
+                        android.util.Log.w("SatTracker", "row long press failed", t);
+                    }
+                };
+                h.row.postDelayed(h.longPressRunnable, 3000L);
+            } else if (a == android.view.MotionEvent.ACTION_MOVE && h != null && h.longPressPending) {
+                float dx = ev.getX() - h.downX;
+                float dy = ev.getY() - h.downY;
+                if (dx * dx + dy * dy > 144f) cancelLongPress(h);
+            } else if ((a == android.view.MotionEvent.ACTION_UP
+                    || a == android.view.MotionEvent.ACTION_CANCEL)) {
+                cancelLongPress(h);
+            }
+            return false;
+        });
+    }
+
+    private void cancelLongPress(ViewHolder h) {
+        if (h == null) return;
+        h.longPressPending = false;
+        if (h.longPressRunnable != null) {
+            if (h.row != null) h.row.removeCallbacks(h.longPressRunnable);
+            h.longPressRunnable = null;
+        }
     }
 
     private void bindWatch(ViewHolder h, SatEntry e, SatState s, int position) {
@@ -286,8 +359,8 @@ public class SatListAdapter extends BaseAdapter {
         h.sub.setText(String.format(Locale.US, "%d · 周期 %.0f min · %s", e.catnum, e.periodMinutes(), ageTxt));
         h.sub.setTextColor(ageColor);
 
-        boolean above = s != null && s.el >= 0;
-        if (s == null) {
+        boolean above = s != null && Double.isFinite(s.el) && s.el >= 0;
+        if (s == null || !Double.isFinite(s.el) || !Double.isFinite(s.az)) {
             h.value.setText("—");
         } else {
             h.value.setText(String.format(Locale.US, "%d° · %d°",
@@ -377,7 +450,7 @@ public class SatListAdapter extends BaseAdapter {
 
     private void bindAll(ViewHolder h, SatEntry e, SatState s, int position) {
         String tail;
-        if (s == null) {
+        if (s == null || !Double.isFinite(s.el) || !Double.isFinite(s.az)) {
             tail = "—";
         } else if (s.el < 0) {
             tail = "地平线下";
@@ -435,6 +508,11 @@ public class SatListAdapter extends BaseAdapter {
         final TextView sub;
         final TextView value;
         int pos;
+        View row;
+        float downX;
+        float downY;
+        boolean longPressPending;
+        Runnable longPressRunnable;
 
         ViewHolder(TextView bar, TextView flag, ImageView icon, TextView name, TextView sub,
                    TextView value) {

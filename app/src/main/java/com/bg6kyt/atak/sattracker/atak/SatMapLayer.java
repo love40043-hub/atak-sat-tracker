@@ -421,7 +421,8 @@ public class SatMapLayer {
     }
 
     private static String fmt(double v) {
-        return String.format(Locale.US, "%.1f", v);
+        // 无观测点时 az/el/range 是 NaN，写空串而不是 "NaN"，避免外部插件解析出错
+        return Double.isFinite(v) ? String.format(Locale.US, "%.1f", v) : "";
     }
 }
 

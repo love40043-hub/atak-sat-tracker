@@ -19,6 +19,8 @@ public final class SatState {
 
     /** 惯性速度（km/s） */
     public double speedKmS;
+    /** 径向速度：卫星相对观测者远离为正 / 靠近为负（km/s），用于多普勒频移 */
+    public double rangeRateKmS;
     /** 是否处于日照区 */
     public boolean sunlit;
 

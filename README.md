@@ -3,7 +3,7 @@
 在 ATAK 里看业余卫星、气象卫星、空间站：星下点画在地图上，天空图给出方位/仰角，过境预报告诉你几点几分能通。
 
 - 显示名：**卫星追踪**（Satellite Tracker）
-- 版本：**1.2.1**（versionCode 11201，versionName `1.2.1 (tpc) - [5.6.0]`）
+- 版本：**1.2.9**（versionCode 11209，versionName `1.2.9 (tpc) - [5.6.0]`）
 - 包名 / namespace：`com.bg6kyt.atak.sattracker`
 - 插件扩展入口：`assets/plugin.xml` → `com.bg6kyt.atak.sattracker.atak.SatTrackerLifecycle`
 - ATAK 兼容：CIV 5.6.0（minSdk 21 / targetSdk 34 / compileSdk 36）
@@ -16,29 +16,40 @@
 | 监控页 | 天空图 + 最多 5 颗常驻监控列表；每行显示 NORAD 号、轨道周期、历元龄（超 168 h 转橙色） |
 | 天空图 | 北向上 / 设备朝上（随罗盘旋转）两种模式；外圈 0°、内圈仰角刻度；波束圆与十字准星 |
 | 对准卡片 | 显示目标方位/仰角、设备朝向、离轴角，容差 ±3° / ±5° / ±10° 可切 |
-| 全部卫星 | 关键词搜索 + 分页；勾选框控制该星是否加入监控列表（上限 5 颗，默认不勾）；监控页最右勾选框控制地图上显隐 |
-| 地图图层 | 星下点图标 + 常驻呼号标签；轨道线已过段实线、未来段虚线并带时间刻点；0° / 10° 覆盖圈 |
+| 全部卫星 | 关键词搜索（名称/别名/编号）+ 云端分类下拉 + 分页；勾选框控制该星是否加入监控列表（上限 5 颗，默认不勾）；监控页最右勾选框控制地图上显隐 |
+| 地图图层 | 星下点图标 + 常驻呼号标签；轨道线已过段实线、未来段虚线并带时间刻点；0° / 10° 覆盖圈；**星下点标记与覆盖圈每 1 秒刷新（与云端卫星网站一致）**，整圈轨迹变化慢、面板内 15 秒一次 |
 | 过境预报 | 未来若干次过境的 AOS/LOS、最大仰角、方位、持续时长 |
 | 星历源 | 5 种方案（双源合并 / 仅云端 OMM / 仅 bh3hni / 自定义单地址 / 自定义+补充地址） |
-| 格式兼容 | 在线拉取同时支持 CCSDS OMM JSON（云端卫星）与两行 TLE 文本 |
+| 格式兼容 | 在线拉取同时支持云端卫星 manifest 整包快照（星历/分类/频率）与两行 TLE 文本 |
 | 目录号兼容 | 经典 NORAD 号与 Alpha-5 编码（`A0000`~`Z9999`，对应 100000 以上新目录号） |
 | 自动更新 | 打开面板时若星历超过 6 小时未更新，静默拉一次（30 分钟节流，失败不打扰） |
 | 本地文件 | 目录浏览选 `.tle` / `.txt`，读取前可选合并或替换 |
 | 存档管理 | 主存档 + 自动副本；可导出到共享目录、恢复上一版、清空（清空前先备份） |
+| 卫星频率 | 每颗星多频率/多模式档位（云端 frequenciesV2 在线层 + SatNOGS 内置种子，CC BY-SA 4.0），选一档作为激活档；支持导入/导出/恢复内置；天空图侧边显示焦点星当前档 |
+| 频率快捷入口 | 监控列表长按卫星 3 秒，直接打开该星的频率/模式档位选择器（同时设为焦点）；入口与星历页「频率档案」卡片一致，抬起或滑动会取消长按 |
+| **APRS 插件联动** | 覆盖进入（仰角 0°）/ 离开（−1.5° 滞回）触发，3 秒防抖，同一过境只触发一次；守候期锁定目标并向 APRS-IS-feed 插件广播 ENTER / 实时 Doppler（RX/TX 按视线速度补偿）/ EXIT 事件，实现命令35自动写频、卫星模式单守、APRS 档定时信标。卫星侧开关「APRS 连通」默认关，需与 APRS 插件侧「卫星联动」同时开启；无观测点时停发站心事件但星下点照常显示 |
 
 ## 星历源与合并规则
 
 在线源两种形态：
 
 ```
-TLE 文本     GET <url>                         → 直接解析 "名称 / 1 行 / 2 行"
-OMM JSON     GET <manifest.json>                → 取 files.ephemeris.url
-             GET <ephemeris.<sha256>.json>      → 每条取 TLE_LINE1 / TLE_LINE2 拼回 TLE
+TLE 文本     GET <url>                          → 直接解析 "名称 / 1 行 / 2 行"
+OMM 快照     GET <manifest.json>                → 读 generationId / files（每份带 sha256 + count）
+             GET <ephemeris.<sha256>.json>      → 每条取 TLE_LINE1 / TLE_LINE2，名称优先 name
+             GET <categories.<sha256>.json>     → 5 个卫星分类组（按 NORAD 号）
+             GET <frequencies-v2.<sha256>.json> → 频率档在线层
+             落盘 satellites.tle + cloud.json（别名 / 分类 / 频率档）
 ```
+
+云端卫星是 **manifest 驱动的整包快照**：`generationId` 相同就跳过重复下载，
+每份文件按清单里的 sha256 与 count 校验，失败整批不落盘。命名按网站模式：
+主名优先 `name`（如 `JAMX01`）覆盖官方 `OBJECT_NAME`（如 `OBJECT F`），
+`alias`（如 `静安梦想星, JING'AN DREAM STAR, OBJECT F`）用于列表灰色副名与搜索。
 
 内置两个源：
 
-- 云端卫星 `https://omm.cloudsat.cn/manifest.json`：Space-Track OMM，每小时重建，约 330 颗，含 Alpha-5 新目录号（如 JAMX01 = 100470 = `A0470`）
+- 云端卫星 `https://omm.cloudsat.cn/manifest.json`：Space-Track OMM，每小时重建，约 330 颗，含 Alpha-5 新目录号（如 JAMX01 = 100470 = `A0470`）；附带 5 个分类组与 139 个频率档
 - bh3hni.cn `https://bh3hni.cn/tle.txt`：约 410 颗，业余星覆盖全，但部分条目历元较旧
 
 合并规则（按国际编号 `2026-195F` 判重，不按 NORAD 号）：
@@ -71,7 +82,10 @@ app/src/main/java/com/bg6kyt/atak/sattracker/
 │   ├── SatLab.java                  # 星表内存模型、加载/合并、追踪勾选
 │   ├── SatEntry.java                # 单星条目
 │   ├── SatState.java                # 单星当前状态（星下点、az/el、距离）
-│   ├── SatStore.java                # 存档读写、副本、导出、清空
+│   ├── SatStore.java                # 存档读写、副本、导出、清空、频率覆盖档与激活档
+│   ├── SatFreqProfile.java          # 单个频率档（上下行 / 亚音 / 模式）
+│   ├── SatFreqCatalog.java          # 种子 + 云端在线层 + 用户覆盖三层合并、选档、导入导出
+│   ├── CloudSatData.java            # 云端快照：别名 / 分类 / 频率档查询
 │   ├── SatPalette.java              # 配色
 │   └── TleUpdater.java              # 在线拉取（TLE / OMM 双格式）
 └── ui/
@@ -87,8 +101,19 @@ app/src/main/java/com/bg6kyt/atak/sattracker/
 /data/data/com.atakmap.app.civ/files/sattracker/satellites.tle    # 主存档
 同目录 satellites.tle.bak / meta                                 # 副本与元信息
 同目录 watching.txt                                              # 追踪勾选（跨版本保留）
-/sdcard/atak/tools/sattracker/                                   # 共享目录（导出副本 / 本地源文件）
+同目录 freqs.json / freqs.json.bak                               # 用户频率档覆盖层 / 备份
+同目录 cloud.json                                                # 云端快照：别名 / 分类 / 频率在线层
+同目录 meta.json 的 activeFreqProfile                             # 每颗星的激活档（按 NORAD 号）
+APK assets/sat_freqs.json                                        # 内置频率种子（SatNOGS DB, CC BY-SA 4.0）
+/sdcard/atak/tools/sattracker/                                   # 共享目录（导出副本 / 本地源文件 / freqs.json）
 ```
+
+频率档合并规则（三层，优先级从低到高）：`assets/sat_freqs.json` 内置种子 →
+`cloud.json` 里的云端 `frequenciesV2` 在线层 → 本地 `freqs.json` 用户覆盖/新增/删除项，
+同 `(catnum, profileId)` 后者覆盖前者。这样离线有种子、在线自动跟新档、
+升级 APK 与云端更新都冲不掉用户的选档。
+一颗星多档时优先推荐档，其次 FM 且上下行齐全的档；用户点选后写入 `activeFreqProfile`。
+数据来自 SatNOGS DB（CC BY-SA 4.0），种子文件顶部保留署名；离线时频率档仍可用。
 
 ## 构建
 
@@ -108,7 +133,7 @@ export GRADLE_OPTS="-Datak.proguard.mapping=<工程>/app/build/tmp/identity-mapp
 TPP 源代码包：
 
 ```bash
-pwsh -File tools/package-tpp.ps1 -OutZip <输出>\ATAK-SatTracker-1.2.1-5.6.0-source-clean.zip
+pwsh -File tools/package-tpp.ps1 -OutZip <输出>\ATAK-SatTracker-1.2.9-5.6.0-source-clean.zip
 ```
 
 脚本会排除 `keystore.properties*`、`signing/`、`app/libs/`（`main.jar` 与 SDK keystore 由构建机自备）、`local.properties`、`build/`、`.gradle/`、`*.apk`、`*.zip`，根目录固定为 `ATAK-SatTracker`，并给 `gradlew` 打上 0755 权限位。
@@ -124,7 +149,36 @@ pwsh -File tools/package-tpp.ps1 -OutZip <输出>\ATAK-SatTracker-1.2.1-5.6.0-so
 
 ## 版本记录
 
-### 1.2.1（当前，versionCode 11201）
+### 1.2.9（当前，versionCode 11209）— APRS 联动 + 无定位地图修复
+
+- 覆盖触发联动：以 ATAK 蓝箭头 self marker 为观测点，仰角上穿 0° 触发 ENTER、下穿 −1.5° 触发 EXIT，各 3 秒防抖，`catnum@真实AOS` 做过境唯一键；守候期锁定目标，不再因面板焦点或后台首颗 tracked 星变化误发 `target_changed` EXIT。
+- 通过进程内 `AtakBroadcast` 向 APRS-IS-feed 插件广播三事件：`ENTER_SAT_GUARD_PREP`（带频率档 profileJson）、`SAT_DOPPLER`（每秒 RX/TX = 基准频率 ×(1∓vr/c)，c=299792.458 km/s，vr 为视线速度、正=远离）、`EXIT_SAT_GUARD`。频率数据用 `sat_freqs.json`（58 星 / 139 档）。
+- 卫星侧新增「APRS 连通」开关（默认关，持久化在 ATAK 宿主 MapView Context），关闭时发 `EXIT(reason=disabled)`；开关读写必须用宿主 Context，插件私有 Context 因 uid 隔离存不住。
+- 无定位不显示卫星修复：`SatLab.compute()` 拆两层，星下点/高度/速度/日照只靠 TLE 常算，站心量（方位/仰角/斜距/视线速度）仅在有观测点时算、否则置 NaN；ticker 与面板在 fix==null 时清观测点但继续计算刷新地图；UI 各处加 NaN 保护显示「—」。联动 `isCovered()` 用 `Double.isFinite(el)`，NaN 自动跳过、不误触发。
+- 实机：ISS/JAMX01 多次过境 ENTER/DOPPLER/EXIT 零丢失；无定位场景诊断 `observer=N tracked=2 subpoint=2 station=0`，星下点正常显示、无联动误触发。
+
+### 1.2.3 ~ 1.2.8（联动事件桥与开关持久化演进）
+
+- 1.2.3：触发从固定 10° 改为覆盖进入；引入双开关与过境唯一键。
+- 1.2.4 ~ 1.2.6：开关持久化 Context 排障（插件 Context 无权建 `shared_prefs`）。
+- 1.2.7：面板 `v.getContext()` 写入仍读 false。
+- 1.2.8：改用 `MapView.getMapView().getContext()`，重启后双开关保持开启，实测 `toggle ctx=com.atakmap.app.civ on=true`。
+
+### 1.2.2（versionCode 11202）
+
+- 新增卫星频率数据：内置 58 颗星 / 139 个频率档（SatNOGS DB，CC BY-SA 4.0），含上下行频率、上下行亚音、模式、线性转发标志
+- 解决“一星多频/多模式”：每档唯一键 `(catnum, profileId)`，设置页「卫星频率」里先选星再选档，点一下即设为激活档；推荐档带 ★ 标记
+- 种子与用户修改分层：APK 内置种子只读，本地 `freqs.json` 只存覆盖项，升级不会冲掉用户选档；支持导入/导出 JSON、恢复内置种子
+- 监控页天空图侧边新增第三行，显示焦点星激活档的上行/下行频率与 CTCSS；不改列表布局
+- 为后续卫星模式联动预留查询接口：`SatFreqCatalog.active(catnum)` 返回完整档位对象
+- **星历模式对齐云端卫星**：`doFetchOmm` 改为 manifest 驱动整包快照，按 `generationId` 跳过重复下载、逐份校验 sha256/count，一次拉齐星历 + 分类 + 频率三份文件
+- **卫星分类**：全部卫星页新增「分类」下拉（气象 / 业余无线电 / 可见 / 空间站 / 常用业余无线电），可与文字筛选、只看在跟踪叠加；数据来自 `categories` 快照
+- **频率在线化**：新增 `frequenciesV2` 云端在线层，优先级 内置种子 < 云端层 < 用户覆盖；`cloud.json` 落盘缓存，离线仍可用
+- **命名模式对齐**：列表主名优先用快照 `name`（`JAMX01` 而非 `OBJECT F`），后跟灰色小字别名首项；搜索同时匹配整条 `alias`（中文名 `静安梦想星` 也能搜到）
+- 设置页新增云端快照状态行（generationId / 星历 / 分类 / 频率档数），新增 `CloudSatData` 数据层
+- **地图刷新对齐云端卫星网站**：星下点标记与覆盖圈由 2s / 3s 节流改为 1 秒；`now` 取样移到后台计算任务内部并让 `applyUi` 复用同一时刻，消掉单线程排队造成的相位滞后；面板关闭时的后台刷新由 5 秒改为 1 秒；整圈轨迹仍 15s（后台 60s），避免每拍重建上百个采样点
+
+### 1.2.1（versionCode 11201）
 
 相对 1.2.0 的改动：
 

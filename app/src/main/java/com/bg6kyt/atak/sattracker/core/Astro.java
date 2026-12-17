@@ -57,6 +57,22 @@ public final class Astro {
         return new Vec3(c * r.x + s * r.y, -s * r.x + c * r.y, r.z);
     }
 
+    /** 地球自转角速度 rad/s（WGS84）。 */
+    public static final double OMEGA_EARTH = 7.2921150e-5;
+
+    /**
+     * TEME 速度 → ECEF 速度（km/s）。
+     * 旋转矩阵与 temeToEcef 一致，另外减去地球自转带来的 ω×r 项。
+     */
+    public static Vec3 temeVelToEcef(Vec3 vTeme, Vec3 rEcef, double gmst) {
+        double c = Math.cos(gmst);
+        double s = Math.sin(gmst);
+        double vx = c * vTeme.x + s * vTeme.y + OMEGA_EARTH * rEcef.y;
+        double vy = -s * vTeme.x + c * vTeme.y - OMEGA_EARTH * rEcef.x;
+        double vz = vTeme.z;
+        return new Vec3(vx, vy, vz);
+    }
+
     /** 地心大地坐标 → ECEF（km）。 */
     public static Vec3 geodeticToEcef(double latDeg, double lonDeg, double altKm) {
         double lat = Math.toRadians(latDeg);

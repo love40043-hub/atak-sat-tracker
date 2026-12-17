@@ -110,31 +110,53 @@
         android:textSize="10sp"
         android:visibility="gone" />
 
-    <LinearLayout
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="4dp"
-        android:layout_weight="1.9"
-        android:orientation="horizontal">
+        android:layout_weight="1.9">
 
-        <!-- 左侧对称占位：宽度与右侧仰角尺一致，抵消其挤占，使天空图控件水平居中。
-             这样天空图圆心（设备方块）回到整行中线，与上方方位尺中央三角、
-             顶部实时方位读数框三者共线。改尺宽时请同步改这里。 -->
-        <View
-            android:layout_width="46dp"
-            android:layout_height="match_parent" />
-
-        <com.bg6kyt.atak.sattracker.ui.SkyPlotView
-            android:id="@+id/skyPlot"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:orientation="horizontal">
 
-        <com.bg6kyt.atak.sattracker.ui.ElevationRulerView
-            android:id="@+id/elevationRuler"
-            android:layout_width="46dp"
-            android:layout_height="match_parent" />
-    </LinearLayout>
+            <!-- 左侧对称占位：宽度与右侧仰角尺一致，抵消其挤占，使天空图控件水平居中。
+                 这样天空图圆心（设备方块）回到整行中线，与上方方位尺中央三角、
+                 顶部实时方位读数框三者共线。改尺宽时请同步改这里。 -->
+            <View
+                android:layout_width="46dp"
+                android:layout_height="match_parent" />
+
+            <com.bg6kyt.atak.sattracker.ui.SkyPlotView
+                android:id="@+id/skyPlot"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1" />
+
+            <com.bg6kyt.atak.sattracker.ui.ElevationRulerView
+                android:id="@+id/elevationRuler"
+                android:layout_width="46dp"
+                android:layout_height="match_parent" />
+        </LinearLayout>
+
+        <!-- 星历年龄 / 跟踪数 / 当前频率档：从天空图内部挪到面板最左侧，
+             叠加层不参与测量，天空图圆心与共线关系保持不变。 -->
+        <TextView
+            android:id="@+id/tvSkyInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|left"
+            android:background="@drawable/sky_info_box"
+            android:includeFontPadding="false"
+            android:lineSpacingExtra="2dp"
+            android:paddingLeft="5dp"
+            android:paddingTop="4dp"
+            android:paddingRight="6dp"
+            android:paddingBottom="4dp"
+            android:textColor="#8A9299"
+            android:textSize="10sp" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/tvStatus"

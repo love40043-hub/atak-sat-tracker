@@ -25,10 +25,12 @@ import android.widget.Toast;
 import com.atakmap.android.dropdown.DropDown;
 import com.atakmap.android.dropdown.DropDownReceiver;
 import com.atakmap.android.maps.MapView;
-import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.bg6kyt.atak.sattracker.R;
 import com.bg6kyt.atak.sattracker.core.Astro;
+import com.bg6kyt.atak.sattracker.core.CloudSatData;
 import com.bg6kyt.atak.sattracker.core.PassPredictor;
+import com.bg6kyt.atak.sattracker.core.SatFreqCatalog;
+import com.bg6kyt.atak.sattracker.core.SatFreqProfile;
 import com.bg6kyt.atak.sattracker.core.SatEntry;
 import com.bg6kyt.atak.sattracker.core.SatLab;
 import com.bg6kyt.atak.sattracker.core.SatState;
@@ -41,6 +43,7 @@ import com.bg6kyt.atak.sattracker.ui.ElevationRulerView;
 import com.bg6kyt.atak.sattracker.ui.SatListAdapter;
 import com.bg6kyt.atak.sattracker.ui.SkyPlotView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
@@ -90,6 +93,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     /** 全部卫星页列表：勾选框在每行最右 */
     private ListView lvAll;
     private TextView tvInfo;
+    private TextView tvSkyInfo;
     private TextView tvStatus;
     private TextView btnMode;
     private CompassRulerView compassRuler;
@@ -100,6 +104,8 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private TextView tvAllCount;
     private TextView tvAllPage;
     private TextView btnFilterAll;
+    private TextView btnCategory;
+    private TextView tvCloudInfo;
     private TextView btnPrevAll;
     private TextView btnNextAll;
     private SatListAdapter watchAdapter;
@@ -110,6 +116,8 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private TextView tvEphemWhen;
     private TextView tvEphemSource;
     private TextView tvEphemArchive;
+    private TextView tvFreqSummary;
+    private TextView tvAprsLinkSummary;
 
     /** 每页行数：上百颗卫星时靠翻页代替滚动，保证每一行都点得到 */
     private static final int PAGE_SIZE = 50;
@@ -118,9 +126,11 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private int page = 0;
     private int pages = 1;
     private String filter = "";
+    /** 云端卫星分类组 id，空串 = 全部分类 */
+    private String categoryId = "";
     private boolean onlyTracked = false;
     /** 当前焦点卫星（天空图/过境预报/轨迹都跟着它），-1 = 没选 */
-    private int focusCatnum = -1;
+    private volatile int focusCatnum = -1;
     /** 监控页当前绑定的条目（adapter 的 position 对应这里） */
     private final List<SatEntry> watchItems = new ArrayList<>();
     /** 全部页当前页真正绑给列表的条目 */
@@ -135,6 +145,15 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private long lastGeomMs = 0;
     private long lastFootMs = 0;
     private boolean running = false;
+
+    /**
+     * 与云端卫星网站一致：星下点标记与覆盖圈每 1 秒重算重画（网站是
+     * setInterval(..., 1e3) + Date.now() 现算 SGP4 后直接 setLatLng）。
+     * 整圈轨迹采样点上百个、变化慢，仍保持 15 秒一次，避免每拍重建多边形。
+     */
+    private static final long MARKER_INTERVAL_MS = 1000;
+    private static final long FOOTPRINT_INTERVAL_MS = 1000;
+    private static final long TRACK_INTERVAL_MS = 15000;
 
     /** 面板是否正在前台刷新；前台时后台任务让位，避免重复计算。 */
     public boolean isRunning() {
@@ -259,6 +278,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         lvSats = v.findViewById(R.id.lvSats);
         tvEmpty = v.findViewById(R.id.tvEmpty);
         tvInfo = v.findViewById(R.id.tvInfo);
+        tvSkyInfo = v.findViewById(R.id.tvSkyInfo);
         tvStatus = v.findViewById(R.id.tvStatus);
         btnMode = v.findViewById(R.id.btnMode);
         compassRuler = v.findViewById(R.id.compassRuler);
@@ -282,15 +302,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         watchAdapter.setData(watchItems);
         lvSats.setAdapter(watchAdapter);
         lvSats.setOnItemClickListener((parent, view, position, id) -> focusAt(position, watchItems));
-        // 长按监控行 = 直接取消跟踪，不用再翻一遍全部列表
-        lvSats.setOnItemLongClickListener((parent, view, position, id) -> {
-            try {
-                toggleTrack(watchItems, watchAdapter, position);
-            } catch (Throwable t) {
-                Log.w("SatTracker", "long press failed", t);
-            }
-            return true;
-        });
+        // 监控行长按 3 秒选频率由 adapter 在行上自己计时（见 onRowLongPress 回调）。
 
         watchAdapter.setOnRowAction(new SatListAdapter.OnRowAction() {
             @Override
@@ -328,6 +340,17 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
                     Log.w("SatTracker", "toggle show map failed", t);
                 }
             }
+
+            @Override
+            public void onRowLongPress(int position) {
+                if (position < 0 || position >= watchItems.size()) return;
+                int catnum = watchItems.get(position).catnum;
+                // 长按的这颗设为焦点，天空图侧边与过境预报同步指向它
+                focusCatnum = catnum;
+                rebuildPage();
+                refreshOnce();
+                showFreqProfileDialog(catnum);
+            }
         });
 
         v.findViewById(R.id.btnMode).setOnClickListener(x -> {
@@ -361,11 +384,13 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         tvAllCount = v.findViewById(R.id.tvAllCount);
         tvAllPage = v.findViewById(R.id.tvAllPage);
         btnFilterAll = v.findViewById(R.id.btnFilterAll);
+        btnCategory = v.findViewById(R.id.btnCategory);
         btnPrevAll = v.findViewById(R.id.btnPrevAll);
         btnNextAll = v.findViewById(R.id.btnNextAll);
 
         v.findViewById(R.id.btnBack).setOnClickListener(x -> showPage(ephemPage));
         btnFilterAll.setOnClickListener(x -> showFilterDialog());
+        btnCategory.setOnClickListener(x -> showCategoryDialog());
         btnPrevAll.setOnClickListener(x -> {
             if (page > 0) {
                 page--;
@@ -436,6 +461,11 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
                     Log.w("SatTracker", "toggle show map failed", t);
                 }
             }
+
+            @Override
+            public void onRowLongPress(int position) {
+                // 全部卫星页用系统长按切换轨迹，3 秒频率入口只在监控页有效
+            }
         });
     }
 
@@ -458,6 +488,29 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         tvEphemWhen = v.findViewById(R.id.tvEphemWhen);
         tvEphemSource = v.findViewById(R.id.tvEphemSource);
         tvEphemArchive = v.findViewById(R.id.tvEphemArchive);
+        tvFreqSummary = v.findViewById(R.id.tvFreqSummary);
+        tvAprsLinkSummary = v.findViewById(R.id.tvAprsLinkSummary);
+        tvCloudInfo = v.findViewById(R.id.tvCloudInfo);
+
+        View rowAprsLink = v.findViewById(R.id.rowAprsLink);
+        if (rowAprsLink != null) {
+            rowAprsLink.setOnClickListener(x -> {
+                boolean on = !SatGuardBroadcaster.get().isEnabled();
+                // 必须用 ATAK 主 MapView 的 Context：面板 v.getContext() 带的是插件资源 Context，
+                // 写进去的偏好会让主进程读不到；插件私有 dataDir 又属于另一个 uid，也写不了。
+                Context storeCtx = MapView.getMapView() != null
+                        ? MapView.getMapView().getContext() : v.getContext();
+                Log.i("SatTracker", "toggle ctx=" + storeCtx.getPackageName() + " on=" + on);
+                SatGuardPrefs.setEnabled(storeCtx, on);
+                SatGuardBroadcaster.get().setEnabled(on);
+                updateAprsLinkUi();
+                Toast.makeText(root.getContext(),
+                        on ? "APRS连通已开启：将向 APRS 插件广播过境事件"
+                           : "APRS连通已关闭：不再向 APRS 插件广播",
+                        Toast.LENGTH_SHORT).show();
+            });
+        }
+        updateAprsLinkUi();
 
         View tvVer = v.findViewById(R.id.tvVersionEphem);
         if (tvVer instanceof TextView) {
@@ -466,17 +519,59 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
 
         v.findViewById(R.id.btnEphemBack).setOnClickListener(x -> showPage(pane));
         v.findViewById(R.id.rowEphemAll).setOnClickListener(x -> showPage(allPage));
+        v.findViewById(R.id.rowEphemFreq).setOnClickListener(x -> showFreqSatDialog());
         v.findViewById(R.id.rowEphemUpdate).setOnClickListener(x -> showUpdateDialog());
         v.findViewById(R.id.rowEphemImport).setOnClickListener(x -> showImportDialog());
+        v.findViewById(R.id.rowEphemBundle).setOnClickListener(x -> showBundleDialog());
         v.findViewById(R.id.rowEphemSource).setOnClickListener(x -> showSourceDialog());
         v.findViewById(R.id.btnEphemExport).setOnClickListener(x -> exportArchive());
         v.findViewById(R.id.btnEphemRestore).setOnClickListener(x -> restoreArchive());
         updateEphemInfo();
     }
 
+    /** 「APRS连通」开关状态行：开关 + 当前守候状态。 */
+    private void updateAprsLinkUi() {
+        if (tvAprsLinkSummary == null) return;
+        boolean on = SatGuardBroadcaster.get().isEnabled();
+        String text = "与 APRS-IS-feed 插件联动 · 当前：关闭";
+        if (on) {
+            text = "与 APRS-IS-feed 插件联动 · 当前：开启\n"
+                    + SatGuardBroadcaster.get().statusLine();
+        }
+        tvAprsLinkSummary.setText(text);
+        tvAprsLinkSummary.setTextColor(on ? 0xFF25D9D9 : 0xFF8A9299);
+    }
+
+    /** 频率档案状态卡：内置档数 / 有档案的卫星数 / 焦点星当前激活档。 */
+    private void updateFreqSummary() {
+        if (tvFreqSummary == null) return;
+        SatFreqCatalog cat = SatFreqCatalog.get();
+        StringBuilder sb = new StringBuilder();
+        sb.append(cat.satellites().size()).append(" 颗星 · ")
+                .append(cat.profileCount()).append(" 个频率档");
+        SatEntry focus = focusEntry(lab.snapshot());
+        if (focus == null) {
+            sb.append("\n焦点星：未选择");
+        } else {
+            SatFreqProfile p = cat.active(focus.catnum);
+            sb.append("\n焦点 ").append(focus.name).append("：");
+            if (p == null) {
+                sb.append("暂无频率档案");
+            } else {
+                sb.append(p.label).append(" · ")
+                        .append(String.format(Locale.US, "%.3f/%.3f MHz",
+                                p.uplinkMHz, p.downlinkMHz));
+            }
+        }
+        sb.append("\n点这里选卫星和频率档");
+        tvFreqSummary.setText(sb.toString());
+    }
+
     /** 刷星历页的状态卡与存档信息（每秒的界面刷新也会顺手调一次）。 */
     private void updateEphemInfo() {
         if (tvEphemCount == null) return;
+        updateFreqSummary();
+        updateAprsLinkUi();
         List<SatEntry> all = lab.snapshot();
         JSONObject m = lab.store().readMetaCached();
         long ts = m.optLong("lastUpdateMs", 0);
@@ -515,6 +610,11 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         tvEphemWhen.setText(ts == 0
                 ? "从未更新"
                 : "上次更新 " + new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(ts)));
+
+        if (tvCloudInfo != null) {
+            tvCloudInfo.setText(CloudSatData.get().summary());
+            tvCloudInfo.setTextColor(CloudSatData.get().available() ? 0xFF25D9D9 : 0xFF8A9299);
+        }
 
         int srcMode = currentMode();
         String srcTxt = "当前星历源：" + MODE_NAMES[srcMode];
@@ -691,14 +791,20 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
 
     private void refreshOnce() {
         if (computing.getAndSet(true)) return;
-        final long now = System.currentTimeMillis();
         final boolean devUp = deviceUp;
 
         exec.execute(() -> {
+            // 时间取样放进计算任务里：真正开算那一刻才取 now，而不是提交任务前取。
+            // 否则单线程 exec 排队会把星历算在几秒前的时间点上，地图位置就比网站慢一拍。
+            // applyUi 复用同一个 now，保证状态数值与时间标签严格对应。
+            final long now = System.currentTimeMillis();
             try {
                 updateObserver();
                 lab.compute(now);
-            } catch (Exception ignored) {
+                // 跨插件通路验证：面板前台与 MapComponent 后台共用同一个判定/发送器。
+                SatGuardBroadcaster.get().onTick(lab.snapshot(), focusCatnum, now);
+            } catch (Exception e) {
+                Log.w("SatTracker", "guard tick failed", e);
             }
             ui.post(() -> {
                 computing.set(false);
@@ -720,31 +826,22 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
      * 每次调用都重新读，不做缓存；还没定位（蓝箭头是灰的/无坐标）返回 false。
      */
     private boolean syncObserverFromSelf() {
-        try {
-            MapView mv = getMapView();
-            if (mv == null) return false;
-            com.atakmap.android.maps.Marker self = mv.getSelfMarker();
-            if (self == null) return false;
-            GeoPoint p = self.getPoint();
-            if (p == null) return false;
-            double lat = p.getLatitude();
-            double lon = p.getLongitude();
-            if (Double.isNaN(lat) || Double.isNaN(lon)) return false;
-            double alt = p.getAltitude();
-            if (Double.isNaN(alt)) alt = 0;
-
-            lab.setObserver(lat, lon, alt);
-            try {
-                GeomagneticField f = new GeomagneticField((float) lat, (float) lon,
-                        (float) alt, System.currentTimeMillis());
-                sensor.setDeclination(f.getDeclination());
-            } catch (Throwable ignored) {
-            }
-            return true;
-        } catch (Throwable t) {
-            Log.w("SatTracker", "self marker read failed", t);
+        // 与后台共用同一份蓝箭头取值/校验（NaN、0/0 占位、无效 GeoPoint 一律拒绝）
+        SelfMarkerUtil.Fix fix = SelfMarkerUtil.read(getMapView());
+        if (fix == null) {
+            // 失去定位：清掉旧观测点，让站心量（az/el/多普勒）变 NaN 停止显示与联动；
+            // 星下点/轨迹仍照常算，地图照常画。
+            lab.clearObserver();
             return false;
         }
+        lab.setObserver(fix.lat, fix.lon, fix.altM);
+        try {
+            GeomagneticField f = new GeomagneticField((float) fix.lat, (float) fix.lon,
+                    (float) fix.altM, System.currentTimeMillis());
+            sensor.setDeclination(f.getDeclination());
+        } catch (Throwable ignored) {
+        }
+        return true;
     }
 
     private void applyUi(long now, boolean devUp) {
@@ -754,17 +851,17 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         List<SatEntry> all = lab.snapshot();
         rebuildPage();
 
-        if (now - lastMarkerMs > 2000) {
+        if (now - lastMarkerMs >= MARKER_INTERVAL_MS) {
             mapLayer.updateMarkers(all, now);
             lastMarkerMs = now;
         }
 
         SatEntry focus = focusEntry(all);
-        if (now - lastFootMs > 3000 || lastFootMs == 0) {
+        if (now - lastFootMs >= FOOTPRINT_INTERVAL_MS || lastFootMs == 0) {
             mapLayer.updateFootprints(all, now);
             lastFootMs = now;
         }
-        if (now - lastGeomMs > 15000 || lastGeomMs == 0) {
+        if (now - lastGeomMs >= TRACK_INTERVAL_MS || lastGeomMs == 0) {
             mapLayer.updateTracks(all, focus, now);
             lastGeomMs = now;
         }
@@ -800,9 +897,61 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         }
         int tracked = 0;
         for (SatEntry e : all) if (e.tracked) tracked++;
-        // 信息挪到天空图侧边空白处，不再占顶部一行高度
-        sky.setSideInfo(age, tracked + "/" + all.size() + " 在跟踪",
-                ageDays < 0 || ageDays > 7);
+        // 信息挪到面板最左侧的叠加层（tvSkyInfo），天空图本身不再画侧边文字。
+        // 频率档放宽显示：只有下行也可显示（JAMX01 等纯信标档没有上行）；
+        // 上行/下行/模式/亚音各占一行，缺项自动省略，避免挤在一行被裁切。
+        if (tvSkyInfo != null) {
+            StringBuilder side = new StringBuilder(age).append('\n')
+                    .append(tracked).append('/').append(all.size()).append(" 在跟踪");
+            if (focus != null) {
+                SatFreqProfile fp = SatFreqCatalog.get().active(focus.catnum);
+                if (fp != null && (fp.hasUplink() || fp.hasDownlink())) {
+                    // 档位用途：从 title 里提出 APRS / SSTV / Voice Repeater 等关键词，
+                    // 因为 mode 字段只是 AFSK/FM 这类调制方式，看不出是 APRS 还是 SSTV。
+                    String title = fp.displayTitle();
+                    if (!title.isEmpty()) side.append('\n').append("档位 ").append(title);
+                    side.append('\n').append("上行 ")
+                            .append(fp.hasUplink()
+                                    ? String.format(Locale.US, "%.3f", fp.uplinkMHz) : "—");
+                    side.append('\n').append("下行 ")
+                            .append(fp.hasDownlink()
+                                    ? String.format(Locale.US, "%.3f", fp.downlinkMHz) : "—");
+                    String mode = !fp.uplinkMode.isEmpty() ? fp.uplinkMode : fp.downlinkMode;
+                    if (!mode.isEmpty()) side.append('\n').append("模式 ").append(mode);
+                    int tone = fp.upToneHz > 0 ? fp.upToneHz : fp.downToneHz;
+                    if (tone > 0) side.append('\n').append("亚音 ").append(tone);
+                    // 实时多普勒：v_r 正=远离。
+                    // 下行=地面接收频偏 Δf = -f_down·v_r/c（远离时降低）；
+                    // 上行=让卫星收到标称频率所需的发射修正 Δf = +f_up·v_r/c（符号相反）。
+                    // 无观测点时 rangeRateKmS=NaN，跳过；未定位提示由 tvStatus 统一给出。
+                    if (focus.state != null && Double.isFinite(focus.state.rangeRateKmS)) {
+                        final double c = 299792.458; // km/s
+                        double vr = focus.state.rangeRateKmS;
+                        double downKhz = fp.hasDownlink()
+                                ? -fp.downlinkMHz * 1000.0 * vr / c : Double.NaN;
+                        double upKhz = fp.hasUplink()
+                                ? fp.uplinkMHz * 1000.0 * vr / c : Double.NaN;
+                        String trend = vr < -0.05 ? "靠近" : vr > 0.05 ? "远离" : "静止";
+                        side.append('\n').append("多普勒 ").append(trend);
+                        if (!Double.isNaN(downKhz)) {
+                            side.append('\n').append("下行 ")
+                                    .append(String.format(Locale.US, "%+.2f", downKhz)).append(" kHz");
+                        }
+                        if (!Double.isNaN(upKhz)) {
+                            side.append('\n').append("上行 ")
+                                    .append(String.format(Locale.US, "%+.2f", upKhz)).append(" kHz");
+                        }
+                    }
+                } else {
+                    side.append('\n').append("频率档 未设置");
+                }
+            }
+            tvSkyInfo.setText(side.toString());
+            tvSkyInfo.setTextColor(ageDays < 0 || ageDays > 7 ? 0xFFFFB74D : 0xFF8A9299);
+            tvSkyInfo.setVisibility(android.view.View.VISIBLE);
+        }
+        // 天空图内部侧边文字留空，避免与叠加层重复
+        sky.setSideInfo("", "", "", false);
         sky.invalidate();
         if (tvInfo != null) tvInfo.setVisibility(android.view.View.GONE);
         updateAllLabel();
@@ -827,9 +976,37 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         return -1;
     }
 
+    /** 云端卫星的分组：气象/业余无线电/可见/空间站/常用业余无线电，可与文字筛选叠加。 */
+    private void showCategoryDialog() {
+        List<CloudSatData.Category> cs = CloudSatData.get().categories();
+        if (cs.isEmpty()) {
+            Toast.makeText(root.getContext(), "还没有云端分类数据，先更新一次 TLE", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<String> labels = new ArrayList<>();
+        final List<String> ids = new ArrayList<>();
+        labels.add("全部分类");
+        ids.add("");
+        for (CloudSatData.Category c : cs) {
+            labels.add(c.label() + " (" + c.size() + ")");
+            ids.add(c.id);
+        }
+        int cur = Math.max(0, ids.indexOf(categoryId));
+        showSafe(dlg()
+                .setTitle("卫星分类")
+                .setSingleChoiceItems(labels.toArray(new String[0]), cur, (d, which) -> {
+                    categoryId = ids.get(which);
+                    page = 0;
+                    d.dismiss();
+                    rebuildPage();
+                    refreshOnce();
+                })
+                .setNegativeButton("取消", null));
+    }
+
     private void showFilterDialog() {
         final String[] items = {
-                "输入筛选词…（名称/编号）",
+                "输入筛选词…（名称/编号/别名）",
                 onlyTracked ? "显示全部卫星" : "只看在跟踪的 " + countTracked() + " 颗",
                 "清空筛选"
         };
@@ -857,7 +1034,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private void showFilterTextDialog() {
         final EditText et = new EditText(dialogContext());
         et.setText(filter);
-        et.setHint("输入名称片段或编号，留空=全部");
+        et.setHint("输入名称/别名片段或编号，留空=全部");
         et.setSingleLine(true);
         et.setTextSize(12);
         showSafe(dlg()
@@ -914,9 +1091,11 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         List<SatEntry> hits = new ArrayList<>();
         for (SatEntry e : all) {
             if (onlyTracked && !e.tracked) continue;
+            if (!categoryId.isEmpty() && !CloudSatData.get().inCategory(categoryId, e.catnum)) continue;
             if (f.isEmpty()
                     || e.name.toLowerCase(Locale.US).contains(f)
-                    || String.valueOf(e.catnum).contains(f)) {
+                    || String.valueOf(e.catnum).contains(f)
+                    || CloudSatData.get().matches(e.catnum, f)) {
                 hits.add(e);
             }
         }
@@ -940,6 +1119,10 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             btnFilterAll.setText(onlyTracked ? "在跟踪 " + countTracked() + " 颗"
                     : (f.isEmpty() ? "筛选" : "筛选:" + filter.trim()));
             btnFilterAll.setTextColor((onlyTracked || !f.isEmpty()) ? 0xFF25D9D9 : 0xFF9FB0B6);
+        }
+        if (btnCategory != null) {
+            btnCategory.setText(categoryId.isEmpty() ? "分类" : CloudSatData.get().categoryName(categoryId));
+            btnCategory.setTextColor(categoryId.isEmpty() ? 0xFF9FB0B6 : 0xFF25D9D9);
         }
         if (btnPrevAll != null) btnPrevAll.setAlpha(page > 0 ? 1f : 0.35f);
         if (btnNextAll != null) btnNextAll.setAlpha(page < pages - 1 ? 1f : 0.35f);
@@ -970,17 +1153,24 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     }
 
     private void updateStatus(SatEntry focus) {
-        if (focus == null || focus.state == null) {
+        // 无观测点：站心量全无效，但星下点/轨迹仍显示。给一句明确提示，
+        // 说明为什么地图有卫星却没方位/仰角/多普勒/过境。
+        if (!lab.hasObserver()) {
             List<SatEntry> all = lab.snapshot();
             int n = 0;
             for (SatEntry e : all) if (e.tracked) n++;
-            String obs;
-            if (lab.hasObserver()) {
-                double[] o = lab.observer();
-                obs = String.format(Locale.US, "观测点 %.4f,%.4f（蓝箭头）", o[0], o[1]);
-            } else {
-                obs = "观测点未定位（蓝箭头无坐标）";
-            }
+            String obs = "未定位 · 仅显示星下点；方位/仰角/过境待蓝箭头定位";
+            if (!all.isEmpty() && n == 0) obs += " · 勾选卫星，最多 " + MAX_TRACKED + " 颗";
+            tvStatus.setText(obs);
+            tvStatus.setTextColor(0xFFFFB74D);
+            return;
+        }
+        if (focus == null || focus.state == null || !Double.isFinite(focus.state.el)) {
+            List<SatEntry> all = lab.snapshot();
+            int n = 0;
+            for (SatEntry e : all) if (e.tracked) n++;
+            double[] o = lab.observer();
+            String obs = String.format(Locale.US, "观测点 %.4f,%.4f（蓝箭头）", o[0], o[1]);
             if (!all.isEmpty() && n == 0) {
                 tvStatus.setText(obs + " · 勾选卫星，最多 " + MAX_TRACKED + " 颗");
                 tvStatus.setTextColor(0xFFFFB74D);
@@ -1236,10 +1426,12 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             JSONObject meta = lab.store().readMeta();
             final String etag = meta.optString("etag", "");
             final String lm = meta.optString("lastModified", "");
+            // meta.etag 存的是上次云端快照的 generationId；只有本地确实有 cloud.json 才用它跳过
+            final String knownGen = lab.store().loadCloudText().isEmpty() ? null : etag;
 
             // 主源 + 补充源（补充源只补主源里没有的 NORAD），两个源都能是 TLE 或 OMM
             TleUpdater.Result r1 = TleUpdater.looksLikeOmm(url)
-                    ? TleUpdater.doFetchOmm(url) : TleUpdater.doFetch(url, etag, lm);
+                    ? TleUpdater.doFetchOmm(url, knownGen) : TleUpdater.doFetch(url, etag, lm);
             if (!r1.ok) {
                 final String m = r1.message;
                 ui.post(() -> {
@@ -1272,10 +1464,16 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             final int fAdded = added;
             final String etag1 = r1.etag;
             final String lm1 = r1.lastModified;
+            final String cloudJson = r1.cloudJson;
 
             final boolean saved = lab.store().saveText(fb, url, etag1, lm1);
             final int n;
             if (saved) {
+                // 云端 manifest 快照的附加数据（别名/分类/频率档）与主存档同一批落盘
+                if (cloudJson != null && !cloudJson.isEmpty() && lab.store().saveCloudText(cloudJson)) {
+                    CloudSatData.get().reload();
+                    SatFreqCatalog.get().reload();
+                }
                 n = lab.load(lab.store().loadText());
                 int back = 0;
                 for (SatEntry e : lab.snapshot()) {
@@ -1298,8 +1496,9 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
                     lastGeomMs = 0;
                     lastFootMs = 0;
                     String extraTxt = fAdded > 0 ? "（补充源 +" + fAdded + "）" : "";
+                    String cloudTxt = (cloudJson != null && !cloudJson.isEmpty()) ? "\n" + r1.message : "";
                     Toast.makeText(root.getContext(),
-                            (quiet ? "星历已自动更新 " : "已更新 ") + n + " 颗" + extraTxt,
+                            (quiet ? "星历已自动更新 " : "已更新 ") + n + " 颗" + extraTxt + cloudTxt,
                             Toast.LENGTH_SHORT).show();
                 } else {
                     if (!quiet) Toast.makeText(root.getContext(), "内容无效，已保留旧版", Toast.LENGTH_LONG).show();
@@ -1429,6 +1628,220 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         });
     }
 
+    // ============ 一键导入包：一个 JSON 同时带星历 TLE + 频率档 ============
+
+    /** 入口：选文件或粘贴 JSON。格式 {\"format\":\"sattracker-bundle\",\"tle\":\"...\",\"profiles\":[...]} */
+    private void showBundleDialog() {
+        showSafe(dlg()
+                .setTitle("一键导入包（星历 + 频率）")
+                .setMessage("一个 JSON 文件同时导入卫星星历和频率档。\n"
+                        + "字段：tle（TLE 文本）+ profiles（频率档数组）\n"
+                        + "星历会先问「合并 / 替换」，频率档按编号覆盖。")
+                .setPositiveButton("选择文件…", (d, w) -> showBundleFileDialog())
+                .setNeutralButton("粘贴 JSON", (d, w) -> showBundlePasteDialog())
+                .setNegativeButton("取消", null));
+    }
+
+    private void showBundlePasteDialog() {
+        final EditText et = new EditText(dialogContext());
+        et.setHint("粘贴 {\"format\":\"sattracker-bundle\",\"tle\":\"...\",\"profiles\":[...]}");
+        et.setSingleLine(false);
+        et.setMinLines(8);
+        et.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        et.setTextSize(11);
+        et.setTypeface(android.graphics.Typeface.MONOSPACE);
+        showSafe(dlg()
+                .setTitle("粘贴导入包 JSON")
+                .setView(et)
+                .setPositiveButton("导入", (d, w) -> applyBundle(et.getText().toString(), "local"))
+                .setNegativeButton("取消", null));
+    }
+
+    /** 选包文件：列出 .json，或手填路径。 */
+    private void showBundleFileDialog() {
+        java.io.File dir = new java.io.File(localPath());
+        while (dir != null && !dir.isDirectory()) dir = dir.getParentFile();
+        if (dir == null || !dir.isDirectory()) dir = new java.io.File("/sdcard/atak/tools/sattracker");
+        if (!dir.isDirectory()) dir = new java.io.File("/sdcard");
+        showBundleBrowserAt(dir);
+    }
+
+    private void showBundleBrowserAt(final java.io.File dir) {
+        final List<java.io.File> dirs = new ArrayList<>();
+        final List<java.io.File> files = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        java.io.File[] fs = null;
+        try { fs = dir.listFiles(); } catch (Throwable ignored) {}
+        if (fs != null) {
+            java.util.Arrays.sort(fs, (a, b) -> {
+                if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            });
+            for (java.io.File f : fs) {
+                String n = f.getName();
+                if (n.startsWith(".")) continue;
+                if (f.isDirectory()) { dirs.add(f); labels.add("📁 " + n); }
+                else if (n.toLowerCase(Locale.US).endsWith(".json")) {
+                    files.add(f); labels.add("📄 " + n + "  " + Math.max(1, f.length() / 1024) + " KB");
+                }
+            }
+        }
+        if (labels.isEmpty()) labels.add("（没有 JSON 文件，可进子目录或手填路径）");
+        showSafe(dlg()
+                .setTitle("选择导入包\n" + dir.getAbsolutePath())
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which < dirs.size()) showBundleBrowserAt(dirs.get(which));
+                    else if (which < dirs.size() + files.size()) {
+                        readBundleFile(files.get(which - dirs.size()).getAbsolutePath());
+                    }
+                })
+                .setNeutralButton("手填路径", (d, w) -> {
+                    final EditText et = new EditText(dialogContext());
+                    et.setText("/sdcard/atak/tools/sattracker/sample-bundle.json");
+                    et.setSingleLine(true);
+                    showSafe(dlg().setTitle("导入包路径").setView(et)
+                            .setPositiveButton("读取", (dd, ww) -> readBundleFile(et.getText().toString().trim()))
+                            .setNegativeButton("取消", null));
+                })
+                .setNegativeButton("取消", null));
+    }
+
+    private void readBundleFile(final String path) {
+        if (path == null || path.isEmpty()) return;
+        exec.execute(() -> {
+            String text = null;
+            try {
+                java.io.File f = new java.io.File(path);
+                if (f.isFile() && f.length() <= 8L * 1024 * 1024) {
+                    byte[] buf = new byte[(int) f.length()];
+                    java.io.FileInputStream in = new java.io.FileInputStream(f);
+                    try {
+                        int off = 0;
+                        while (off < buf.length) {
+                            int r = in.read(buf, off, buf.length - off);
+                            if (r <= 0) break;
+                            off += r;
+                        }
+                    } finally { in.close(); }
+                    text = new String(buf, "UTF-8");
+                }
+            } catch (Throwable ignored) {}
+            final String body = text;
+            ui.post(() -> {
+                if (body == null) Toast.makeText(root.getContext(), "读不到 " + path, Toast.LENGTH_LONG).show();
+                else applyBundle(body, "file:" + path);
+            });
+        });
+    }
+
+    /** 解析包：拆出 TLE 文本 + 频率档 JSON，分别交给两条现有通道。 */
+    private void applyBundle(final String body, final String source) {
+        final String tleText;
+        final String freqJson;
+        try {
+            JSONObject root = new JSONObject(body);
+            String tle = root.optString("tle", "");
+            if (tle.isEmpty()) tle = root.optString("tleText", "");
+            if (tle.isEmpty()) {
+                JSONArray sa = root.optJSONArray("satellites");
+                if (sa != null) {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < sa.length(); i++) {
+                        Object o = sa.opt(i);
+                        if (o instanceof String) sb.append((String) o).append('\n');
+                        else if (o instanceof JSONObject) {
+                            JSONObject j = (JSONObject) o;
+                            String nm = j.optString("name", "");
+                            String l1 = j.optString("line1", j.optString("tle1", ""));
+                            String l2 = j.optString("line2", j.optString("tle2", ""));
+                            if (!nm.isEmpty()) sb.append(nm).append('\n');
+                            if (!l1.isEmpty()) sb.append(l1).append('\n');
+                            if (!l2.isEmpty()) sb.append(l2).append('\n');
+                        }
+                    }
+                    tle = sb.toString();
+                }
+            }
+            tleText = tle.trim();
+            JSONArray pf = root.optJSONArray("profiles");
+            JSONObject fj = new JSONObject();
+            fj.put("version", 1);
+            if (pf != null) fj.put("profiles", pf);
+            freqJson = fj.toString();
+        } catch (Throwable t) {
+            Toast.makeText(root.getContext(), "JSON 格式错误：" + t.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int nTle = com.bg6kyt.atak.sattracker.core.Tle.parseAll(tleText).size();
+        int freqCount = 0;
+        try {
+            org.json.JSONObject probe = new org.json.JSONObject(freqJson);
+            freqCount = probe.optJSONArray("profiles") == null ? 0 : probe.optJSONArray("profiles").length();
+        } catch (Throwable t) { freqCount = 0; }
+        final int nFreq = freqCount;
+
+        if (nTle == 0 && nFreq == 0) {
+            Toast.makeText(root.getContext(), "包里没解析出星历或频率档", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (nTle == 0) {
+            // 只有频率档：直接导入，不用问合并/替换
+            int n = SatFreqCatalog.get().importJson(freqJson, SatFreqProfile.SOURCE_IMPORT);
+            updateFreqSummary();
+            Toast.makeText(root.getContext(), "已导入 " + n + " 个频率档", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String fq = freqJson;
+        final int have = lab.snapshot().size();
+        showSafe(dlg()
+                .setTitle("导入包 · " + nTle + " 颗星历 + " + nFreq + " 个频率档")
+                .setMessage("当前表里有 " + have + " 颗。\n\n"
+                        + "合并：编号相同的星历更新，其余保留\n"
+                        + "替换：清空现有表，只留包里的 " + nTle + " 颗\n"
+                        + "频率档在两种情况下都按编号覆盖。")
+                .setPositiveButton("合并", (d, w) -> doBundleImport(tleText, fq, source, true, nFreq))
+                .setNegativeButton("替换", (d, w) -> doBundleImport(tleText, fq, source, false, nFreq))
+                .setNeutralButton("取消", null));
+    }
+
+    /** 星历走现有的合并/替换存档流程，频率档在同一后台任务里写入，最后统一刷新。 */
+    private void doBundleImport(final String tle, final String freqJson, final String source,
+                                final boolean merge, final int nFreq) {
+        final List<Integer> keep = new ArrayList<>();
+        for (SatEntry e : lab.snapshot()) if (e.tracked) keep.add(e.catnum);
+        exec.execute(() -> {
+            if (merge) lab.merge(tle);
+            final String body = merge ? lab.archiveText() : tle;
+            final boolean ok = lab.store().saveText(body, source, null, null);
+            final int total = lab.load(lab.store().loadText());
+            int back = 0;
+            for (SatEntry e : lab.snapshot()) {
+                if (back >= MAX_TRACKED) break;
+                if (keep.contains(e.catnum)) { e.tracked = true; back++; }
+            }
+            lab.persistTracked();
+            final int nImportedFreq;
+            if (nFreq > 0) {
+                nImportedFreq = SatFreqCatalog.get().importJson(freqJson, SatFreqProfile.SOURCE_IMPORT);
+            } else nImportedFreq = 0;
+            ui.post(() -> {
+                page = 0;
+                rebuildPage();
+                updateAllLabel();
+                updateFreqSummary();
+                lastGeomMs = 0;
+                lastFootMs = 0;
+                if (!ok) {
+                    Toast.makeText(root.getContext(), "星历存档失败", Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(root.getContext(),
+                            (merge ? "已合并 " : "已替换 ") + total + " 颗星历 · " + nImportedFreq + " 个频率档",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
     /** 「星历源管理」：一个对话框把 在线/本地切换、源方案选择、地址、存档操作放一起。 */
     private void showSourceDialog() {
         final Context dc = dialogContext();
@@ -1453,16 +1866,16 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         final android.widget.RadioGroup rg = new android.widget.RadioGroup(dc);
         rg.setOrientation(android.widget.RadioGroup.HORIZONTAL);
         android.widget.RadioButton rbOn = new android.widget.RadioButton(dc);
-        rbOn.setId(9101);
+        rbOn.setId(R.id.radio_online);
         rbOn.setText("在线星历源");
         rbOn.setTextSize(12);
         android.widget.RadioButton rbLo = new android.widget.RadioButton(dc);
-        rbLo.setId(9102);
+        rbLo.setId(R.id.radio_local);
         rbLo.setText("本地文件");
         rbLo.setTextSize(12);
         rg.addView(rbOn);
         rg.addView(rbLo);
-        rg.check(local0 ? 9102 : 9101);
+        rg.check(local0 ? R.id.radio_local : R.id.radio_online);
         box.addView(rg, new LinearLayout.LayoutParams(-1, -2));
 
         // ---- 在线方案 ----
@@ -1533,7 +1946,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         box.addView(localBox, new LinearLayout.LayoutParams(-1, -2));
 
         final Runnable sync = () -> {
-            boolean local = rg.getCheckedRadioButtonId() == 9102;
+            boolean local = rg.getCheckedRadioButtonId() == R.id.radio_local;
             onlineBox.setVisibility(local ? View.GONE : View.VISIBLE);
             localBox.setVisibility(local ? View.VISIBLE : View.GONE);
             refresh.run();
@@ -1580,7 +1993,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
                 .setTitle("星历源管理")
                 .setView(box)
                 .setPositiveButton("保存并更新", (d, w) -> {
-                    boolean local = rg.getCheckedRadioButtonId() == 9102;
+                    boolean local = rg.getCheckedRadioButtonId() == R.id.radio_local;
                     android.content.SharedPreferences.Editor e = prefs.edit();
                     if (local) {
                         e.putString(KEY_SRC_MODE, "local").apply();
@@ -1819,6 +2232,449 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
                     .setMessage(sb.toString())
                     .setPositiveButton("关闭", (DialogInterface d, int w) -> d.dismiss())));
         });
+    }
+
+    // ---------------- 卫星频率档 ----------------
+
+    private String satName(int catnum) {
+        for (SatEntry e : lab.snapshot()) if (e.catnum == catnum) return e.name;
+        return "NORAD " + catnum;
+    }
+
+    /** 第一步：挑一颗有频率档案的卫星。焦点星和正在跟踪的排前面。 */
+    /** 新增一颗卫星：填名称 + 两行 TLE，合并进星历（只增不删），随后可顺手加一个频率档。 */
+    private void showAddSatelliteDialog() {
+        final Context dc = dialogContext();
+        float dp = dc.getResources().getDisplayMetrics().density;
+        final EditText etName = new EditText(dc);
+        etName.setHint("卫星名称，如 JAMX01 (JINGAN DREAM STAR)");
+        final EditText etL1 = new EditText(dc);
+        etL1.setHint("TLE 第 1 行：1 25544U 98067A   ...");
+        final EditText etL2 = new EditText(dc);
+        etL2.setHint("TLE 第 2 行：2 25544  51.6312 ...");
+        etL1.setSingleLine(false);
+        etL2.setSingleLine(false);
+        etL1.setTypeface(android.graphics.Typeface.MONOSPACE);
+        etL2.setTypeface(android.graphics.Typeface.MONOSPACE);
+        for (EditText e : new EditText[]{etName, etL1, etL2}) e.setTextSize(11);
+
+        LinearLayout box = new LinearLayout(dc);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (14 * dp);
+        box.setPadding(pad, (int) (6 * dp), pad, 0);
+        box.addView(fieldLabel(dc, "名称"));
+        box.addView(etName);
+        box.addView(fieldLabel(dc, "两行 TLE（从 CelesTrak / 云端卫星复制）"));
+        box.addView(etL1);
+        box.addView(etL2);
+
+        showSafe(dlg()
+                .setTitle("新增卫星")
+                .setMessage("按 NORAD 编号合并：编号已存在则更新星历，不存在则新增。不会删除任何现有卫星。")
+                .setView(box)
+                .setPositiveButton("添加", (d, w) -> {
+                    String name = etName.getText().toString().trim();
+                    String l1 = etL1.getText().toString().trim();
+                    String l2 = etL2.getText().toString().trim();
+                    if (l1.isEmpty() || l2.isEmpty()) {
+                        Toast.makeText(root.getContext(), "两行 TLE 都要填", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    int catnum = parseSatnumFromTle(l1);
+                    if (catnum <= 0) {
+                        Toast.makeText(root.getContext(), "TLE 第 1 行格式不对，读不出编号", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (name.isEmpty()) name = "SAT " + catnum;
+                    final String finalName = name;
+                    final String tleText = name + "\n" + l1 + "\n" + l2 + "\n";
+                    final int added = catnum;
+                    exec.execute(() -> {
+                        lab.merge(tleText);
+                        final String body = lab.archiveText();
+                        lab.store().saveText(body, "manual", null, null);
+                        ui.post(() -> {
+                            rebuildPage();
+                            updateAllLabel();
+                            lastGeomMs = 0;
+                            lastFootMs = 0;
+                            updateEphemInfo();
+                            Toast.makeText(root.getContext(), "已添加：" + finalName + " [" + added + "]",
+                                    Toast.LENGTH_SHORT).show();
+                            // 顺手问是否给这颗星加频率档
+                            showSafe(dlg()
+                                    .setTitle("给 " + finalName + " 加频率档？")
+                                    .setMessage("刚添加的卫星还没有频率信息，现在填一个？")
+                                    .setPositiveButton("添加频率档", (dd, ww) -> showFreqEditor(added, null))
+                                    .setNegativeButton("以后再说", null));
+                        });
+                    });
+                })
+                .setNegativeButton("取消", null));
+    }
+
+    /** 从第 1 行 TLE 读 NORAD 编号，兼容 A0470 这类 Alpha-5 编码（A=100000）。 */
+    private static int parseSatnumFromTle(String line1) {
+        try {
+            String s = line1.substring(2, 7).trim();
+            if (s.isEmpty()) return 0;
+            char c0 = s.charAt(0);
+            if (Character.isLetter(c0)) {
+                int base = (Character.toUpperCase(c0) - 'A' + 1) * 100000;
+                return base + Integer.parseInt(s.substring(1));
+            }
+            return Integer.parseInt(s);
+        } catch (Throwable t) { return 0; }
+    }
+
+    private void showFreqSatDialog() {
+        SatFreqCatalog cat = SatFreqCatalog.get();
+        final List<Integer> ids = new ArrayList<>(cat.satellites());
+        // 星历里有、但还没有频率档的卫星也列出来，便于选中后添加频率档
+        for (SatEntry e : lab.snapshot()) {
+            if (!ids.contains(e.catnum)) ids.add(e.catnum);
+        }
+        if (ids.isEmpty()) {
+            showSafe(dlg().setTitle("卫星频率")
+                    .setMessage("星历里还没有卫星。可先「新增卫星」或更新 TLE。")
+                    .setPositiveButton("+ 新增卫星", (d, w) -> showAddSatelliteDialog())
+                    .setNegativeButton("关闭", null));
+            return;
+        }
+        SatEntry focus = focusEntry(lab.snapshot());
+        if (focus != null) {
+            int i = ids.indexOf(focus.catnum);
+            if (i > 0) {
+                ids.remove(i);
+                ids.add(0, focus.catnum);
+            }
+        }
+        int insert = 1;
+        for (SatEntry e : lab.snapshot()) {
+            if (!e.tracked || !ids.contains(e.catnum)) continue;
+            int i = ids.indexOf(e.catnum);
+            if (i > insert) {
+                ids.remove(i);
+                ids.add(insert++, e.catnum);
+            }
+        }
+        String[] labels = new String[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            int c = ids.get(i);
+            SatFreqProfile p = cat.active(c);
+            labels[i] = satName(c) + "  [" + c + "]\n"
+                    + cat.profiles(c).size() + " 档 · " + (p == null ? "无频率" : p.label);
+        }
+        showSafe(dlg()
+                .setTitle("卫星频率 · 选卫星")
+                .setItems(labels, (d, w) -> showFreqProfileDialog(ids.get(w)))
+                .setPositiveButton("+ 新增卫星", (d, w) -> showAddSatelliteDialog())
+                .setNeutralButton("导入 / 导出", (d, w) -> showFreqDataDialog())
+                .setNegativeButton("关闭", null));
+    }
+
+    /** 第二步：一颗星的全部频率档，点一下就设为激活档。 */
+    private void showFreqProfileDialog(final int catnum) {
+        SatFreqCatalog cat = SatFreqCatalog.get();
+        final List<SatFreqProfile> ps = cat.profiles(catnum);
+        if (ps.isEmpty()) {
+            showSafe(dlg()
+                    .setTitle("频率档 · " + satName(catnum) + " [" + catnum + "]")
+                    .setMessage("这颗星还没有频率信息。")
+                    .setPositiveButton("添加第一个档", (d, w) -> showFreqEditor(catnum, null))
+                    .setNeutralButton("换一颗星", (d, w) -> showFreqSatDialog())
+                    .setNegativeButton("关闭", null));
+            return;
+        }
+        SatFreqProfile active = cat.active(catnum);
+        int checked = -1;
+        for (int i = 0; i < ps.size(); i++) {
+            if (active != null && active.profileId.equals(ps.get(i).profileId)) {
+                checked = i;
+                break;
+            }
+        }
+        CharSequence[] items = new CharSequence[ps.size()];
+        for (int i = 0; i < ps.size(); i++) {
+            SatFreqProfile p = ps.get(i);
+            items[i] = (p.recommended ? "★ 推荐 · " : "") + p.summary();
+        }
+        showSafe(dlg()
+                .setTitle("频率档 · " + satName(catnum) + " [" + catnum + "]")
+                .setSingleChoiceItems(items, checked, (d, w) -> {
+                    SatFreqProfile p = ps.get(w);
+                    if (cat.setActive(catnum, p.profileId)) {
+                        Toast.makeText(root.getContext(), "已设为激活档：" + p.label,
+                                Toast.LENGTH_SHORT).show();
+                        updateFreqSummary();
+                        refreshOnce();
+                    }
+                    d.dismiss();
+                })
+                .setPositiveButton("添加档", (d, w) -> showFreqEditor(catnum, null))
+                .setNeutralButton("管理档", (d, w) -> showFreqManageDialog(catnum))
+                .setNegativeButton("换一颗星", (d, w) -> showFreqSatDialog()));
+    }
+
+    /** 管理某颗星的频率档：点一项编辑该档，长按删除该档。 */
+    private void showFreqManageDialog(final int catnum) {
+        SatFreqCatalog cat = SatFreqCatalog.get();
+        final List<SatFreqProfile> ps = cat.profiles(catnum);
+        if (ps.isEmpty()) {
+            Toast.makeText(root.getContext(), "这颗星没有频率档案", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence[] items = new CharSequence[ps.size()];
+        for (int i = 0; i < ps.size(); i++) {
+            SatFreqProfile p = ps.get(i);
+            String src = p.source == SatFreqProfile.SOURCE_CLOUD ? "云端"
+                    : p.source == SatFreqProfile.SOURCE_IMPORT ? "导入"
+                    : p.source == SatFreqProfile.SOURCE_USER ? "自建" : "内置";
+            items[i] = p.label + "  [" + src + "]";
+        }
+        showSafe(dlg()
+                .setTitle("管理频率档 · " + satName(catnum) + "\n点一项编辑，编辑页里可删除")
+                .setItems(items, (d, w) -> showFreqEditor(catnum, ps.get(w)))
+                .setPositiveButton("添加新档", (d, w) -> showFreqEditor(catnum, null))
+                .setNegativeButton("返回", (d, w) -> showFreqProfileDialog(catnum)));
+    }
+
+    /** 编辑/新增一个频率档。existing 为 null 表示新档。 */
+    private void showFreqEditor(final int catnum, final SatFreqProfile existing) {
+        final Context dc = dialogContext();
+        float dp = dc.getResources().getDisplayMetrics().density;
+        final boolean isNew = existing == null;
+
+        final EditText etLabel = new EditText(dc);
+        etLabel.setHint("档名 / 用途，如 Mode U APRS test、FM 中继");
+        final EditText etUp = new EditText(dc);
+        etUp.setHint("上行 MHz（纯下行星留空或 0）");
+        final EditText etDown = new EditText(dc);
+        etDown.setHint("下行 MHz（必填其一）");
+        final EditText etUpMode = new EditText(dc);
+        etUp.setHint("上行模式，如 FM / AFSK / USB");
+        final EditText etDownMode = new EditText(dc);
+        etDown.setHint("下行模式，如 FM / CW / SSTV / BPSK");
+        final EditText etToneUp = new EditText(dc);
+        etToneUp.setHint("上行亚音 Hz，无则留空");
+        final EditText etToneDown = new EditText(dc);
+        etToneDown.setHint("下行亚音 Hz，无则留空");
+        etUp.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        etDown.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        etToneUp.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etToneDown.setInputType(InputType.TYPE_CLASS_NUMBER);
+        for (EditText e : new EditText[]{etLabel, etUp, etDown, etUpMode, etDownMode, etToneUp, etToneDown}) {
+            e.setTextSize(13);
+        }
+        if (!isNew) {
+            etLabel.setText(existing.label);
+            if (existing.hasUplink()) etUp.setText(String.format(Locale.US, "%.3f", existing.uplinkMHz));
+            if (existing.hasDownlink()) etDown.setText(String.format(Locale.US, "%.3f", existing.downlinkMHz));
+            etUpMode.setText(existing.uplinkMode);
+            etDownMode.setText(existing.downlinkMode);
+            if (existing.upToneHz > 0) etToneUp.setText(String.valueOf(existing.upToneHz));
+            if (existing.downToneHz > 0) etToneDown.setText(String.valueOf(existing.downToneHz));
+        }
+
+        LinearLayout box = new LinearLayout(dc);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (14 * dp);
+        box.setPadding(pad, (int) (6 * dp), pad, 0);
+        box.addView(fieldLabel(dc, "档名 / 用途"));
+        box.addView(etLabel);
+        box.addView(fieldLabel(dc, "频率（MHz）"));
+        box.addView(etUp);
+        box.addView(etDown);
+        box.addView(fieldLabel(dc, "模式"));
+        box.addView(etUpMode);
+        box.addView(etDownMode);
+        box.addView(fieldLabel(dc, "亚音（Hz，可留空）"));
+        box.addView(etToneUp);
+        box.addView(etToneDown);
+
+        AlertDialog.Builder editBuilder = dlg()
+                .setTitle((isNew ? "添加" : "编辑") + "频率档 · " + satName(catnum) + " [" + catnum + "]")
+                .setView(box)
+                .setPositiveButton("保存", (d, w) -> {
+                    String label = etLabel.getText().toString().trim();
+                    double up = parseDoubleSafe(etUp.getText().toString());
+                    double down = parseDoubleSafe(etDown.getText().toString());
+                    int toneUp = parseToneSafe(etToneUp.getText().toString());
+                    int toneDown = parseToneSafe(etToneDown.getText().toString());
+                    if (label.isEmpty()) label = "自定义档";
+                    if (up <= 0 && down <= 0) {
+                        Toast.makeText(root.getContext(), "上行、下行至少填一个频率", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    SatFreqProfile p = isNew
+                            ? new SatFreqProfile(catnum, "user-" + System.currentTimeMillis())
+                            : existing;
+                    p.label = label;
+                    p.uplinkMHz = up;
+                    p.downlinkMHz = down;
+                    p.uplinkMode = etUpMode.getText().toString().trim();
+                    p.downlinkMode = etDownMode.getText().toString().trim();
+                    p.upToneHz = toneUp;
+                    p.downToneHz = toneDown;
+                    p.source = SatFreqProfile.SOURCE_USER;
+                    p.updatedMs = System.currentTimeMillis();
+                    p.deleted = false;
+                    // 复用导入通道：同 profileId 覆盖，其余保留；只写这一档
+                    String json = "{\"version\":1,\"profiles\":[" + p.toJson().toString() + "]}";
+                    int n = SatFreqCatalog.get().importJson(json, SatFreqProfile.SOURCE_USER);
+                    updateFreqSummary();
+                    refreshOnce();
+                    Toast.makeText(root.getContext(),
+                            n > 0 ? ("已保存：" + label) : "保存失败",
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null);
+        if (!isNew) {
+            final SatFreqProfile toDelete = existing;
+            editBuilder.setNeutralButton("删除此档", (d, w) -> confirmDeleteFreq(catnum, toDelete));
+        }
+        showSafe(editBuilder);
+    }
+
+    private static TextView fieldLabel(Context dc, String text) {
+        TextView t = new TextView(dc);
+        t.setText(text);
+        t.setTextSize(10);
+        t.setTextColor(0xFF8A9299);
+        return t;
+    }
+
+    private static double parseDoubleSafe(String s) {
+        try {
+            double v = Double.parseDouble(s.trim());
+            return v > 0 && v < 1500 ? v : 0;
+        } catch (Throwable t) { return 0; }
+    }
+
+    private static int parseToneSafe(String s) {
+        try {
+            double v = Double.parseDouble(s.trim());
+            return v == 0 || (v >= 67 && v <= 254.1) ? (int) Math.round(v) : 0;
+        } catch (Throwable t) { return 0; }
+    }
+
+    /** 删除单个频率档：写一条 deleted 覆盖，重启也不会再冒出来。 */
+    private void confirmDeleteFreq(final int catnum, final SatFreqProfile p) {
+        showSafe(dlg()
+                .setTitle("删除频率档")
+                .setMessage("确定删除「" + p.label + "」？\n内置/云端的档只是隐藏，不会被真正抹掉；可点「恢复内置种子」还原。")
+                .setPositiveButton("删除", (d, w) -> {
+                    boolean ok = SatFreqCatalog.get().remove(catnum, p.profileId);
+                    updateFreqSummary();
+                    refreshOnce();
+                    Toast.makeText(root.getContext(), ok ? "已删除：" + p.label : "删除失败",
+                            Toast.LENGTH_SHORT).show();
+                    showFreqProfileDialog(catnum);
+                })
+                .setNegativeButton("取消", (d, w) -> showFreqManageDialog(catnum)));
+    }
+
+    private static final String FREQ_SHARED = "/sdcard/atak/tools/sattracker/freqs.json";
+
+    private void showFreqDataDialog() {
+        String[] items = {
+                "从共享目录导入 freqs.json",
+                "粘贴 JSON 导入",
+                "导出全部档到共享目录",
+                "恢复内置种子（清掉自定义）"
+        };
+        showSafe(dlg()
+                .setTitle("频率档数据")
+                .setMessage("内置档来自 SatNOGS DB（CC BY-SA 4.0）。自定义档只存覆盖项，升级不会被冲掉。")
+                .setItems(items, (d, w) -> {
+                    if (w == 0) importFreqFrom(FREQ_SHARED);
+                    else if (w == 1) showFreqPasteDialog();
+                    else if (w == 2) exportFreqs();
+                    else confirmRestoreFreqs();
+                })
+                .setNegativeButton("关闭", null));
+    }
+
+    private void importFreqFrom(final String path) {
+        exec.execute(() -> {
+            String text = "";
+            try {
+                java.io.File f = new java.io.File(path);
+                if (f.isFile() && f.length() <= 4L * 1024 * 1024) {
+                    byte[] buf = new byte[(int) f.length()];
+                    java.io.FileInputStream in = new java.io.FileInputStream(f);
+                    try {
+                        int off = 0;
+                        while (off < buf.length) {
+                            int r = in.read(buf, off, buf.length - off);
+                            if (r <= 0) break;
+                            off += r;
+                        }
+                    } finally {
+                        in.close();
+                    }
+                    text = new String(buf, "UTF-8");
+                }
+            } catch (Throwable ignored) {
+            }
+            final String body = text;
+            ui.post(() -> {
+                if (body.trim().isEmpty()) {
+                    Toast.makeText(root.getContext(), "读不到 " + path, Toast.LENGTH_LONG).show();
+                } else {
+                    int n = SatFreqCatalog.get().importJson(body, SatFreqProfile.SOURCE_IMPORT);
+                    updateFreqSummary();
+                    Toast.makeText(root.getContext(),
+                            n > 0 ? ("已导入 " + n + " 个频率档") : "JSON 里没有可用频率档",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
+    private void showFreqPasteDialog() {
+        final EditText et = new EditText(dialogContext());
+        et.setHint("粘贴 {\"version\":1,\"profiles\":[...]}");
+        et.setSingleLine(false);
+        et.setMinLines(6);
+        et.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        et.setTextSize(11);
+        et.setTypeface(android.graphics.Typeface.MONOSPACE);
+        showSafe(dlg()
+                .setTitle("导入频率档 JSON")
+                .setView(et)
+                .setPositiveButton("导入", (d, w) -> {
+                    int n = SatFreqCatalog.get().importJson(
+                            et.getText().toString(), SatFreqProfile.SOURCE_IMPORT);
+                    updateFreqSummary();
+                    Toast.makeText(root.getContext(),
+                            n > 0 ? ("已导入 " + n + " 个频率档") : "没有可用频率档",
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null));
+    }
+
+    private void exportFreqs() {
+        String json = SatFreqCatalog.get().exportJson();
+        lab.store().copyFreqToShared(json);
+        java.io.File f = lab.store().freqSharedFile();
+        Toast.makeText(root.getContext(),
+                f == null ? "导出失败" : "已导出到 " + f.getAbsolutePath(),
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void confirmRestoreFreqs() {
+        showSafe(dlg()
+                .setTitle("恢复内置频率档")
+                .setMessage("清掉所有自定义/导入的覆盖档，回到 APK 内置的 SatNOGS 种子表。")
+                .setPositiveButton("恢复", (d, w) -> {
+                    boolean ok = SatFreqCatalog.get().restoreSeed();
+                    updateFreqSummary();
+                    refreshOnce();
+                    Toast.makeText(root.getContext(), ok ? "已恢复内置档" : "恢复失败",
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null));
     }
 
     // ---------------- 生命周期 ----------------

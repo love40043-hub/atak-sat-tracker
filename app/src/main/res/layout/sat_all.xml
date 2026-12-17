@@ -59,6 +59,21 @@
             android:textSize="11sp" />
 
         <TextView
+            android:id="@+id/btnCategory"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="4dp"
+            android:background="#1AFFFFFF"
+            android:paddingLeft="8dp"
+            android:paddingTop="3dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="3dp"
+            android:singleLine="true"
+            android:text="分类"
+            android:textColor="#9FB0B6"
+            android:textSize="11sp" />
+
+        <TextView
             android:id="@+id/tvAllCount"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
