@@ -3,7 +3,7 @@
 在 ATAK 里看业余卫星、气象卫星、空间站：星下点画在地图上，天空图给出方位/仰角，过境预报告诉你几点几分能通。
 
 - 显示名：**卫星追踪**（Satellite Tracker）
-- 版本：**1.2.9**（versionCode 11209，versionName `1.2.9 (tpc) - [5.6.0]`）
+- 版本：**1.2.14**（versionCode 11214，versionName `1.2.14 (tpc) - [5.6.0]`）
 - 包名 / namespace：`com.bg6kyt.atak.sattracker`
 - 插件扩展入口：`assets/plugin.xml` → `com.bg6kyt.atak.sattracker.atak.SatTrackerLifecycle`
 - ATAK 兼容：CIV 5.6.0（minSdk 21 / targetSdk 34 / compileSdk 36）
@@ -133,7 +133,7 @@ export GRADLE_OPTS="-Datak.proguard.mapping=<工程>/app/build/tmp/identity-mapp
 TPP 源代码包：
 
 ```bash
-pwsh -File tools/package-tpp.ps1 -OutZip <输出>\ATAK-SatTracker-1.2.9-5.6.0-source-clean.zip
+pwsh -File tools/package-tpp.ps1 -OutZip <输出>\release\1.2.14\ATAK-SatTracker-1.2.14-5.6.0-source-clean.zip
 ```
 
 脚本会排除 `keystore.properties*`、`signing/`、`app/libs/`（`main.jar` 与 SDK keystore 由构建机自备）、`local.properties`、`build/`、`.gradle/`、`*.apk`、`*.zip`，根目录固定为 `ATAK-SatTracker`，并给 `gradlew` 打上 0755 权限位。
@@ -149,7 +149,35 @@ pwsh -File tools/package-tpp.ps1 -OutZip <输出>\ATAK-SatTracker-1.2.9-5.6.0-so
 
 ## 版本记录
 
-### 1.2.9（当前，versionCode 11209）— APRS 联动 + 无定位地图修复
+### 1.2.14（当前，versionCode 11214）— 提前激活不再被立刻自动退出
+
+- 修复 1.2.13 实机问题：地平线下点「激活卫星模式」后约 3 秒就 `EXIT reason=coverage_lost`（实测 ISS 仰角 −72.7° 激活，3.3 秒退出）。
+- 自动退出阈值与滞回保持不动（仰角下穿 −1.5° 稳定 3 秒），但增加 `coverageReached` 武装条件：只有本次守候真正进过覆盖区（仰角 ≥ 0°）后才启用覆盖退出判定；提前激活期间持续 Doppler 等待 AOS，过境结束仍照常自动退出。目标丢失、频率档丢失与手动退出不受影响。
+
+### 1.2.13（versionCode 11213）— 取消激活时的过境限制
+
+- 取消「激活卫星模式」的过境/覆盖门槛：只要已打开 APRS连通、选中了有频率档的卫星，即可随时手动激活（不再要求仰角 ≥ 0° 或已有定位仰角）。
+- 自动退出判定保持原样：守候中仰角下穿 −1.5° 并稳定 3 秒、目标丢失或频率档丢失仍自动发 EXIT；手动点「退出卫星模式」立即发 EXIT。
+
+### 1.2.12（versionCode 11212）— 手动激活卫星模式 + 监控列表仰角防遮挡
+
+- 取消覆盖自动激活：启动插件或卫星过境时不再自动把电台切进卫星模式，避免前后两颗星连续入境时无法选择跟踪目标。
+- 主监控页底部「过境预报」右侧按钮改为二合一「激活 / 退出卫星模式」：未守候时显示青色「激活卫星模式」，先点监控列表选中目标星（焦点星），确认后仅对该星发 ENTER 并锁定 Doppler；守候中显示琥珀色「退出卫星模式」，点它发 EXIT 恢复普通模式，退出后不会自动重进。
+- 「APRS连通」总开关语义不变（仍需在「星历与数据」打开）；守候中仰角下穿 −1.5° 稳定 3 秒自动 EXIT，TX 单守与定时信标仍由 APRS 插件负责。
+- 修复监控列表右侧「仰角 / 方位」列左侧偶尔被长星名/中文别名盖住一半：名称与副标题启用尾部省略号，数据列固定最小宽度，并保证首屏渲染与每秒刷新的名称显示一致。
+
+### 1.2.11（versionCode 11211）— 强制退出防重进修复
+
+- 修复实机问题：点「强制退出卫星模式」后约 3 秒又自动 ENTER。`PassPredictor` 每拍重算真实 AOS 存在毫秒级抖动（实测同一过境 ENTER 用 `…529`、退出后重算得 `…526`），导致 `enteredPassKeys` 的精确 `catnum@aosMs` 键不匹配而重复触发。
+- 双重修复：`forceExit()` 记下 `manualExitCatnum`，该星离开覆盖区（仰角下穿）前一律抑制再次 ENTER；`enteredPassKeys` 判定改为同星 AOS ±60 秒容差匹配，吸收抖动且不合并相邻过境。两个联动开关仍保持开启，下一次过境照常自动联动。
+
+### 1.2.10（versionCode 11210）— 主页面强制退出卫星模式
+
+- 主监控页底部「过境预报」同行新增强制退出按钮（琥珀警示色），仅守候中显示、未守候自动隐藏，不占额外高度。
+- 点击弹确认后调 `SatGuardBroadcaster.forceExit()` 发 `EXIT(reason=manual)`：APRS 插件发全零命令35 退出卫星频率模式、恢复现场、解 TxGuard、停定时信标；本次过境受 `enteredPassKeys` 保护不再重进，**两个联动开关保持开启**，下一次过境照常自动联动。
+- APRS 插件无需改动。
+
+### 1.2.9（versionCode 11209）— APRS 联动 + 无定位地图修复
 
 - 覆盖触发联动：以 ATAK 蓝箭头 self marker 为观测点，仰角上穿 0° 触发 ENTER、下穿 −1.5° 触发 EXIT，各 3 秒防抖，`catnum@真实AOS` 做过境唯一键；守候期锁定目标，不再因面板焦点或后台首颗 tracked 星变化误发 `target_changed` EXIT。
 - 通过进程内 `AtakBroadcast` 向 APRS-IS-feed 插件广播三事件：`ENTER_SAT_GUARD_PREP`（带频率档 profileJson）、`SAT_DOPPLER`（每秒 RX/TX = 基准频率 ×(1∓vr/c)，c=299792.458 km/s，vr 为视线速度、正=远离）、`EXIT_SAT_GUARD`。频率数据用 `sat_freqs.json`（58 星 / 139 档）。

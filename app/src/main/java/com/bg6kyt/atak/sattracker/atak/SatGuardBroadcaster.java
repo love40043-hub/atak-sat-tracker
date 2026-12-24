@@ -4,28 +4,29 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.atakmap.android.ipc.AtakBroadcast;
-import com.bg6kyt.atak.sattracker.core.PassPredictor;
 import com.bg6kyt.atak.sattracker.core.SatEntry;
 import com.bg6kyt.atak.sattracker.core.SatFreqCatalog;
 import com.bg6kyt.atak.sattracker.core.SatFreqProfile;
-import com.bg6kyt.atak.sattracker.core.SatLab;
 import com.bg6kyt.atak.sattracker.core.SatState;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 /**
- * 卫星 → APRS 的进程内广播。本阶段只发事件，不碰电台/蓝牙/发射机。
+ * 卫星 → APRS 的进程内广播。本模块只发事件，不碰电台/蓝牙/发射机。
  *
  * <p>前台面板 ticker 与 MapComponent 后台 ticker 都调用 {@link #onTick}，
- * 判定、迟滞、去重、目标锁定、多普勒公式只有这一份实现。事件通过
- * AtakBroadcast 发送（普通 Context.sendBroadcast 收不到 AtakBroadcast 接收器）。</p>
+ * 多普勒公式与守候维护只有这一份实现；事件通过 AtakBroadcast 发送
+ * （普通 Context.sendBroadcast 收不到 AtakBroadcast 接收器）。</p>
  *
- * <p>触发口径：卫星覆盖观测点（仰角上穿地平线）并连续稳定 3 秒 → ENTER；
- * 守候中锁定同一颗卫星，持续发 SAT_DOPPLER；仰角落到地平线下并连续稳定
- * 3 秒 → EXIT。ENTER 用 catnum + 真实 AOS 做本次过境唯一键，同一过境只发一次。</p>
+ * <p><b>激活方式：手动。</b>覆盖上穿地平线不再自动进入卫星模式。
+ * 用户在主页面先点选目标卫星（焦点星），再点「激活卫星模式」按钮，
+ * 才对这颗星发 ENTER 并锁定守候（激活不要求已过境/已进覆盖区）；
+ * 守候中每秒发 SAT_DOPPLER；
+ * 本次守候真正进过覆盖区（el≥0°）后，仰角下穿 -1.5° 并稳定 3 秒，
+ * 或目标丢失 / 手动点「退出卫星模式」时发 EXIT。
+ * 这样启动插件或前后两颗星连续入境时，电台不会被意外切进卫星模式，
+ * 手动提前激活也能一直等到卫星 AOS。</p>
  */
 public final class SatGuardBroadcaster {
 
@@ -48,11 +49,10 @@ public final class SatGuardBroadcaster {
     public static final String EXTRA_RANGE_RATE = "rangeRateKmS";
     public static final String EXTRA_REASON = "reason";
 
-    /** 覆盖进入：上穿地平线。保留 0° 口径，由确认时间过滤 AOS 附近的抖动。 */
+    /** 进入覆盖区：本次守候曾上穿地平线后才武装覆盖退出判定，允许提前激活等待 AOS。 */
     private static final double COVERAGE_ENTER_EL_DEG = 0.0;
-    /** 覆盖离开：下穿地平线后再留 1.5° 滞回，避免在 0° 附近反复进出。 */
+    /** 守候退出：下穿地平线后再留 1.5° 滞回，避免在 0° 附近反复进出。 */
     private static final double COVERAGE_EXIT_EL_DEG = -1.5;
-    private static final long ENTER_CONFIRM_MS = 3000L;
     private static final long EXIT_CONFIRM_MS = 3000L;
     private static final double C_KM_S = 299792.458;
 
@@ -64,7 +64,7 @@ public final class SatGuardBroadcaster {
 
     /**
      * 卫星侧总开关。默认关闭，必须由用户在 UI 里显式打开「APRS连通」。
-     * 关闭时不广播新事件；若正在守候则立即发 EXIT(reason=disabled)。
+     * 关闭时不发新事件；若正在守候则立即发 EXIT(reason=disabled)。
      */
     private volatile boolean enabled = false;
 
@@ -76,10 +76,7 @@ public final class SatGuardBroadcaster {
         if (this.enabled == on) return;
         this.enabled = on;
         Log.i(TAG, "sat guard broadcast " + (on ? "enabled" : "disabled"));
-        if (!on) {
-            if (guardActive) exit("disabled");
-            resetCandidate();
-        }
+        if (!on && guardActive) exit("disabled");
     }
 
     /** UI 状态行：开关、守候目标、Doppler 帧号。 */
@@ -89,7 +86,55 @@ public final class SatGuardBroadcaster {
             return String.format(Locale.US, "APRS连通：开 · 守候 %s · 第 %d 帧",
                     guardName == null ? String.valueOf(guardCatnum) : guardName, seq);
         }
-        return "APRS连通：开 · 等待覆盖";
+        return "APRS连通：开 · 等待手动激活";
+    }
+
+    /** 主页面「激活 / 退出卫星模式」按钮：仅守候中显示「退出」。 */
+    public synchronized boolean isGuardActive() {
+        return guardActive;
+    }
+
+    public synchronized String guardName() {
+        return guardName;
+    }
+
+    /**
+     * 手动激活前的校验（无副作用），供按钮弹窗提示用。
+     * 返回 null 表示可以激活，否则返回给用户看的中文原因。
+     */
+    public synchronized String activationError(List<SatEntry> all, int preferredCatnum) {
+        if (!enabled) return "请先在「星历与数据」打开 APRS连通";
+        if (guardActive) return "已在守候 " + guardName;
+        SatEntry target = find(all, preferredCatnum);
+        if (target == null) return "请先在监控列表点选要跟踪的卫星";
+        // 激活不设过境/覆盖门槛：只要选中了有频率档的卫星即可手动进入，
+        // 退出判定（仰角下穿 -1.5° 稳定 3 秒等）完全保持原样。
+        SatFreqProfile fp = SatFreqCatalog.get().active(target.catnum);
+        if (fp == null || !(fp.hasUplink() || fp.hasDownlink())) {
+            return target.name + " 没有可用频率档";
+        }
+        return null;
+    }
+
+    /**
+     * 手动激活卫星模式：只针对当前焦点星，绝不自动替用户选星。
+     * 返回 null 表示成功，否则返回给用户看的中文原因。
+     */
+    public synchronized String activate(List<SatEntry> all, int preferredCatnum, long now) {
+        String err = activationError(all, preferredCatnum);
+        if (err != null) return err;
+        enter(find(all, preferredCatnum), now);
+        return null;
+    }
+
+    /**
+     * 手动退出本次过境：发 EXIT(reason=manual)，由 APRS 插件发全零命令35
+     * 退出卫星频率模式、恢复现场、解 TxGuard、停定时信标。
+     * 退出后不会自动重进；想再次进入需由用户重新点「激活卫星模式」。
+     */
+    public synchronized void forceExit() {
+        if (!guardActive) return;
+        exit("manual");
     }
 
     private boolean guardActive;
@@ -100,128 +145,51 @@ public final class SatGuardBroadcaster {
     private long seq = 0;
     private long lastDopplerBucket = -1;
     private long exitSinceMs = 0;
-
-    /** 未确认的覆盖候选：选中的那一刻锁住 catnum/AOS，确认期间不因焦点变化改目标。 */
-    private int candidateCatnum = -1;
-    private long candidateSinceMs = 0;
-    private long candidateAosMs = 0;
-
-    /** 已发过 ENTER 的过境唯一键：catnum@aosMs，防止同一过境重复进入。 */
-    private final Set<String> enteredPassKeys = new LinkedHashSet<>();
+    /** 本次守候是否已真正进过覆盖区（el≥0°）；未进过时不启用覆盖退出，支持提前激活。 */
+    private boolean coverageReached;
 
     private SatGuardBroadcaster() {}
 
     /**
-     * 每次解算完成后调用一次。preferredCatnum 是面板焦点星；面板关闭时传持久化
-     * 监控列表第一颗（或 -1，由本方法自行回退）。
+     * 每次解算完成后调用一次。只在守候中维护 Doppler 与退出判定，
+     * 未激活时不做任何覆盖触发，避免启动插件或连续过境时电台被自动切走。
      */
     public synchronized void onTick(List<SatEntry> all, int preferredCatnum, long now) {
-        if (!enabled) return;
+        if (!enabled || !guardActive) return;
         if (all == null || all.isEmpty()) {
-            if (guardActive) exit("target_lost");
-            else resetCandidate();
+            exit("target_lost");
             return;
         }
 
-        // 守候中：目标已经锁定，不再理 preferredCatnum / 其它卫星，避免 target_changed。
-        if (guardActive) {
-            SatEntry target = find(all, guardCatnum);
-            SatState st = target == null ? null : target.state;
-            if (target == null || st == null || !Double.isFinite(st.el)) {
-                exit("target_lost");
-                return;
-            }
-            if (st.el < COVERAGE_EXIT_EL_DEG) {
-                if (exitSinceMs <= 0) exitSinceMs = now;
-                if (now - exitSinceMs >= EXIT_CONFIRM_MS) exit("coverage_lost");
-                return;
-            }
-            exitSinceMs = 0;
-            sendDoppler(target, st, now);
+        SatEntry target = find(all, guardCatnum);
+        SatState st = target == null ? null : target.state;
+        if (target == null || st == null || !Double.isFinite(st.el)) {
+            exit("target_lost");
             return;
         }
-
-        SatEntry candidate = resolveCandidate(all, preferredCatnum, now);
-        if (candidate == null) {
-            resetCandidate();
+        if (st.el >= COVERAGE_ENTER_EL_DEG) coverageReached = true;
+        // 覆盖退出阈值（-1.5° / 3 秒）保持原样，但仅在本次守候真正进过覆盖区后生效；
+        // 否则在地平线下手动激活会 3 秒就被 coverage_lost 踢出。
+        if (coverageReached && st.el < COVERAGE_EXIT_EL_DEG) {
+            if (exitSinceMs <= 0) exitSinceMs = now;
+            if (now - exitSinceMs >= EXIT_CONFIRM_MS) exit("coverage_lost");
             return;
         }
-
-        String passKey = candidate.catnum + "@" + candidateAosMs;
-        if (enteredPassKeys.contains(passKey)) {
-            // 这次过境已经进过一次，即使短时丢目标也不再重复 ENTER。
-            return;
-        }
-        if (now - candidateSinceMs < ENTER_CONFIRM_MS) return;
-
-        enter(candidate, passKey, now);
+        exitSinceMs = 0;
+        sendDoppler(target, st, now);
     }
 
-    /** 选覆盖候选：焦点星优先，其次已跟踪卫星里仰角最高的；候选一旦选中就锁住。 */
-    private SatEntry resolveCandidate(List<SatEntry> all, int preferredCatnum, long now) {
-        SatEntry locked = find(all, candidateCatnum);
-        if (locked != null && isCovered(locked)) return locked;
-
-        // 旧候选失效，清掉重新选；锁定期间不会因为焦点变化而走到这里。
-        candidateCatnum = -1;
-        candidateSinceMs = 0;
-        candidateAosMs = 0;
-
-        SatEntry pick = null;
-        SatEntry preferred = find(all, preferredCatnum);
-        if (isCovered(preferred)) {
-            pick = preferred;
-        } else {
-            for (SatEntry e : all) {
-                if (e == null || !e.tracked || !isCovered(e)) continue;
-                if (pick == null || e.state.el > pick.state.el) pick = e;
-            }
-        }
-        if (pick == null) return null;
-
-        candidateCatnum = pick.catnum;
-        candidateSinceMs = now;
-        candidateAosMs = currentPassAos(pick, now);
-        Log.i(TAG, String.format(Locale.US,
-                "COVERAGE candidate catnum=%d name=%s el=%.1f aosMs=%d confirmMs=%d",
-                pick.catnum, pick.name, pick.state.el, candidateAosMs, ENTER_CONFIRM_MS));
-        return pick;
-    }
-
-    /** 覆盖 = 仰角上穿地平线 + 有可用频率档；位置有效性由 SatLab/self marker 保证。 */
-    private static boolean isCovered(SatEntry e) {
-        if (e == null || e.state == null || !Double.isFinite(e.state.el)) return false;
-        if (e.state.el < COVERAGE_ENTER_EL_DEG) return false;
-        SatFreqProfile fp = SatFreqCatalog.get().active(e.catnum);
-        return fp != null && (fp.hasUplink() || fp.hasDownlink());
-    }
-
-    private void enter(SatEntry target, String passKey, long now) {
+    private void enter(SatEntry target, long now) {
         SatFreqProfile fp = SatFreqCatalog.get().active(target.catnum);
-        if (fp == null || !(fp.hasUplink() || fp.hasDownlink())) {
-            Log.i(TAG, String.format(Locale.US,
-                    "ENTER suppressed (no active freq profile) catnum=%d name=%s el=%.1f",
-                    target.catnum, target.name, target.state.el));
-            resetCandidate();
-            return;
-        }
-        if (!enteredPassKeys.add(passKey)) {
-            Log.i(TAG, "ENTER duplicate skipped key=" + passKey);
-            resetCandidate();
-            return;
-        }
-        while (enteredPassKeys.size() > 32) {
-            enteredPassKeys.remove(enteredPassKeys.iterator().next());
-        }
-
         guardActive = true;
         guardCatnum = target.catnum;
         guardName = target.name == null ? "" : target.name;
-        requestId = "satguard-" + target.catnum + "-" + candidateAosMs;
-        aosMs = candidateAosMs;
+        requestId = "satguard-" + target.catnum + "-" + now;
+        aosMs = now;
         seq = 0;
         lastDopplerBucket = -1;
         exitSinceMs = 0;
+        coverageReached = false;
 
         Intent enter = new Intent(ACTION_ENTER);
         enter.putExtra(EXTRA_REQUEST_ID, requestId);
@@ -232,12 +200,10 @@ public final class SatGuardBroadcaster {
         enter.putExtra(EXTRA_PROFILE_JSON, fp.toJson().toString());
         send(enter);
         Log.i(TAG, String.format(Locale.US,
-                "ENTER req=%s catnum=%d name=%s aosMs=%d el=%.1f profile=%s key=%s",
-                requestId, target.catnum, guardName, aosMs, target.state.el,
-                fp.profileId, passKey));
+                "ENTER req=%s catnum=%d name=%s aosMs=%d el=%.1f profile=%s reason=manual",
+                requestId, target.catnum, guardName, aosMs, target.state.el, fp.profileId));
 
         sendDoppler(target, target.state, now);
-        resetCandidate();
     }
 
     /** 守候中每秒一帧；同一秒去重，避免面板/后台切换时重复发。 */
@@ -271,10 +237,7 @@ public final class SatGuardBroadcaster {
     }
 
     private void exit(String reason) {
-        if (!guardActive && guardCatnum < 0) {
-            resetCandidate();
-            return;
-        }
+        if (!guardActive && guardCatnum < 0) return;
         String oldRequestId = requestId;
         int oldCatnum = guardCatnum;
         Intent exitIntent = new Intent(ACTION_EXIT);
@@ -293,13 +256,7 @@ public final class SatGuardBroadcaster {
         seq = 0;
         lastDopplerBucket = -1;
         exitSinceMs = 0;
-        resetCandidate();
-    }
-
-    private void resetCandidate() {
-        candidateCatnum = -1;
-        candidateSinceMs = 0;
-        candidateAosMs = 0;
+        coverageReached = false;
     }
 
     private static void send(Intent intent) {
@@ -317,26 +274,5 @@ public final class SatGuardBroadcaster {
             if (e != null && e.catnum == catnum) return e;
         }
         return null;
-    }
-
-    /**
-     * 找包含 now 的那次过境的真实 AOS，作为同一过境的唯一键与 ENTER 的 aosMs。
-     * 候选首次出现时算一次并锁住；预报拿不到时回退到候选首次出现时间，仍能保证
-     * 同一次覆盖内 key 稳定。
-     */
-    private static long currentPassAos(SatEntry e, long now) {
-        try {
-            SatLab lab = SatLab.get();
-            if (!lab.hasObserver()) return now;
-            double[] obs = lab.observer();
-            List<PassPredictor.Pass> ps = PassPredictor.next(
-                    e, obs[0], obs[1], obs[2], now - 3 * 3600_000L, 6, 3);
-            for (PassPredictor.Pass p : ps) {
-                if (now >= p.aosMs && now <= p.losMs) return p.aosMs;
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "pass lookup failed, fallback to now", t);
-        }
-        return now;
     }
 }

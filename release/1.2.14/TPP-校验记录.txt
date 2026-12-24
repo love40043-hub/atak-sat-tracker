@@ -1,0 +1,42 @@
+TPP 源码包 1.2.14 校验记录（2026-12-24）
+zip: ATAK-SatTracker-1.2.14-5.6.0-source-clean.zip  356317 B
+SHA-256: 4300f72a5d925217b0ee1f7c18357a5d6082cbddcfd8f7c0256cd9cf509c536f
+顶层目录: ATAK-SatTracker/   打包文件数: 60
+
+版本断言: build.gradle PLUGIN_VERSION = 1.2.14，versionCode 11214；
+          README 当前版本与 TPP 打包命令同步 1.2.14；RELEASE-1.2.14.md 在包内。
+          面板页脚版本号动态读 BuildConfig.PLUGIN_VERSION，无硬编码残留。
+
+生成方式: 仓库工作区全量文件（含 1.2.10–1.2.14 全部改动），
+          按 TPP 规范剔除 .git/、build/、.gradle/、.takdev/、app/libs/、
+          local.properties、keystore.properties*、signing/、submission/、
+          release/、根目录历史 zip 与 *.apk/*.jks 后打包；gradlew 打 0100755 权限位。
+
+结构检查（全部通过）:
+  gradlew / gradlew.bat / gradle-wrapper.jar / atak-gradle-takdev.jar 存在
+  build.gradle / settings.gradle / app/src/main/assets/plugin.xml 存在
+  assets/sat_freqs.json（58 星 / 139 频率档）在包内
+  SatGuardBroadcaster.java / SatGuardPrefs.java / SatPaneReceiver.java 在包内
+  SatListAdapter.java / res/layout/sat_pane.xml 在包内
+  RELEASE-1.2.14.md 在包内
+  顶层目录唯一 = ATAK-SatTracker；排除项 app/libs/ release/ .git/ .takdev/ 均无残留
+
+包含的本版改动（相对 1.2.9）:
+  - 1.2.10 主页面强制退出卫星模式按钮
+  - 1.2.11 强制退出防重进（覆盖窗口硬抑制 + AOS ±60s 容差）
+  - 1.2.12 取消覆盖自动激活 + 主页面「激活 / 退出卫星模式」二合一按钮 +
+           监控列表仰角列防遮挡（省略号 + 78dp 最小宽度 + displayName 统一）
+  - 1.2.13 取消激活时的过境/覆盖门槛
+  - 1.2.14 coverageReached 武装条件：提前激活不再被 coverage_lost 立刻踢出，
+           自动退出阈值（-1.5° / 3 秒）保持不动
+
+实机验证:
+  assembleCivDebug 通过；1.2.12 / 1.2.13 / 1.2.14 依次装机并重启 ATAK，
+  TLE 410 / 频率档 278，APRS 侧联动接收器正常挂载，重启后无自动 ENTER。
+  1.2.13 日志定位 el=-72.7° 激活 3.3s 后 coverage_lost；1.2.14 已加武装条件修复。
+
+配套: APRS-IS Feed 1.5.3（事件协议未变，无需升级 APRS 插件）。
+提交与签名顺序: tak.gov 插件门户登记证书 SHA-256 / 申请白名单 →
+  本 zip 推进 TPP 源码仓触发云编译 → 拿回 APK 用 tools/sign-release.ps1
+  以发行密钥重签 → 上传 APK 走白名单审核。
+  发行密钥（release-keystore.jks）与 keystore.properties 不入库，本包也不含。

@@ -95,6 +95,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private TextView tvInfo;
     private TextView tvSkyInfo;
     private TextView tvStatus;
+    private TextView btnSatMode;
     private TextView btnMode;
     private CompassRulerView compassRuler;
     private ElevationRulerView elevationRuler;
@@ -280,6 +281,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         tvInfo = v.findViewById(R.id.tvInfo);
         tvSkyInfo = v.findViewById(R.id.tvSkyInfo);
         tvStatus = v.findViewById(R.id.tvStatus);
+        btnSatMode = v.findViewById(R.id.btnSatMode);
         btnMode = v.findViewById(R.id.btnMode);
         compassRuler = v.findViewById(R.id.compassRuler);
         elevationRuler = v.findViewById(R.id.elevationRuler);
@@ -362,6 +364,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         });
 
         v.findViewById(R.id.btnPass).setOnClickListener(x -> showPassDialog());
+        btnSatMode.setOnClickListener(x -> showSatModeDialog());
         // 更新TLE / 导入TLE / 星历源 都挪到「星历与数据」页了，这里只留入口
         // 长按 ⚙ 切配色（信息行已收进天空图侧边，配色入口跟着挪到这里）
         View btnEphem = v.findViewById(R.id.btnEphem);
@@ -504,8 +507,9 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
                 SatGuardPrefs.setEnabled(storeCtx, on);
                 SatGuardBroadcaster.get().setEnabled(on);
                 updateAprsLinkUi();
+                updateSatModeButton();
                 Toast.makeText(root.getContext(),
-                        on ? "APRS连通已开启：将向 APRS 插件广播过境事件"
+                        on ? "APRS连通已开启：点主页面「激活卫星模式」选择目标星"
                            : "APRS连通已关闭：不再向 APRS 插件广播",
                         Toast.LENGTH_SHORT).show();
             });
@@ -535,7 +539,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         boolean on = SatGuardBroadcaster.get().isEnabled();
         String text = "与 APRS-IS-feed 插件联动 · 当前：关闭";
         if (on) {
-            text = "与 APRS-IS-feed 插件联动 · 当前：开启\n"
+            text = "与 APRS-IS-feed 插件联动 · 当前：开启（过境不自动激活，需点主页面「激活卫星模式」）\n"
                     + SatGuardBroadcaster.get().statusLine();
         }
         tvAprsLinkSummary.setText(text);
@@ -850,6 +854,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
         }
         List<SatEntry> all = lab.snapshot();
         rebuildPage();
+        updateSatModeButton();
 
         if (now - lastMarkerMs >= MARKER_INTERVAL_MS) {
             mapLayer.updateMarkers(all, now);
@@ -1273,6 +1278,80 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
             Toast.makeText(root.getContext(), "对话框打不开：" + t.getClass().getSimpleName(),
                     Toast.LENGTH_LONG).show();
         }
+    }
+
+    private int lastSatModeBtnKey = -1;
+
+    /** 主页面「激活 / 退出卫星模式」按钮：守候中显示退出（琥珀），否则显示激活（青）。 */
+    private void updateSatModeButton() {
+        if (btnSatMode == null) return;
+        SatGuardBroadcaster guard = SatGuardBroadcaster.get();
+        boolean active = guard.isGuardActive();
+        int key = (active ? 2 : 0) | (guard.isEnabled() ? 1 : 0);
+        if (key == lastSatModeBtnKey) return;
+        lastSatModeBtnKey = key;
+        if (active) {
+            btnSatMode.setText("退出卫星模式");
+            btnSatMode.setBackgroundResource(0);
+            btnSatMode.setBackgroundColor(0x1AFFB74D);
+            btnSatMode.setTextColor(0xFFC9A96A);
+            btnSatMode.setAlpha(1f);
+        } else {
+            btnSatMode.setText("激活卫星模式");
+            btnSatMode.setBackgroundResource(0);
+            btnSatMode.setBackgroundColor(0x1F25D9D9);
+            btnSatMode.setTextColor(0xFF25D9D9);
+            // 联动总开关关着时淡化，提示先去「星历与数据」打开 APRS连通
+            btnSatMode.setAlpha(guard.isEnabled() ? 1f : 0.55f);
+        }
+    }
+
+    private void showSatModeDialog() {
+        SatGuardBroadcaster guard = SatGuardBroadcaster.get();
+        if (guard.isGuardActive()) {
+            showSafe(dlg()
+                    .setTitle("退出卫星模式")
+                    .setMessage("退出 " + guard.guardName() + " 的本次守候，电台恢复普通模式；"
+                            + "联动开关保持开启，下次需要时再点「激活卫星模式」。")
+                    .setPositiveButton("退出", (d, w) -> {
+                        guard.forceExit();
+                        updateSatModeButton();
+                        refreshOnce();
+                    })
+                    .setNegativeButton("取消", null));
+            return;
+        }
+
+        List<SatEntry> all = lab.snapshot();
+        String err = guard.activationError(all, focusCatnum);
+        if (err != null) {
+            Toast.makeText(root.getContext(), err, Toast.LENGTH_LONG).show();
+            return;
+        }
+        SatEntry focus = focusEntry(all);
+        SatFreqProfile fp = SatFreqCatalog.get().active(focus.catnum);
+        String elTxt = (focus.state == null || !Double.isFinite(focus.state.el))
+                ? "仰角 --"
+                : String.format(Locale.US, "仰角 %.0f°", focus.state.el);
+        String msg = "目标：" + focus.name + "（" + elTxt + "）\n";
+        if (fp != null) {
+            msg += String.format(Locale.US, "%s · 上行 %.3f / 下行 %.3f MHz\n",
+                    fp.label, fp.uplinkMHz, fp.downlinkMHz);
+        }
+        msg += "只对当前选中的这颗星生效，进入后持续 Doppler 写频并封锁普通 APRS 发射，"
+                + "直到仰角落下或手动点「退出卫星模式」。";
+        showSafe(dlg()
+                .setTitle("激活卫星模式")
+                .setMessage(msg)
+                .setPositiveButton("激活", (d, w) -> {
+                    String e = guard.activate(lab.snapshot(), focusCatnum, System.currentTimeMillis());
+                    updateSatModeButton();
+                    Toast.makeText(root.getContext(),
+                            e == null ? "已进入 " + guard.guardName() + " 卫星模式" : e,
+                            Toast.LENGTH_SHORT).show();
+                    refreshOnce();
+                })
+                .setNegativeButton("取消", null));
     }
 
     private void showUpdateDialog() {

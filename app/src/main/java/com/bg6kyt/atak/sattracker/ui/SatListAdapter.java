@@ -9,6 +9,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
@@ -190,7 +191,7 @@ public class SatListAdapter extends BaseAdapter {
         SatState s = e.state;
         h.pos = position;
 
-        h.name.setText(e.name);
+        h.name.setText(displayName(e));
         // 焦点星（= 天空图正在画的那颗）整行高亮，和天空图一一对应
         boolean isFocus = position == selected;
         h.bar.setBackgroundColor(isFocus ? SkyPlotView.COLOR_CYAN : 0x00000000);
@@ -234,22 +235,29 @@ public class SatListAdapter extends BaseAdapter {
         TextView name = new TextView(ctx);
         name.setTextSize(11.5f);
         name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         name.setTextColor(0xFFE6EDF0);
 
         TextView sub = new TextView(ctx);
         sub.setTextSize(8f);
         sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         sub.setTextColor(0xFF889199);
 
         col.addView(name);
         col.addView(sub);
 
-        // 右侧数据列：小字标题 + 仰角/方位，靠右对齐
+        // 右侧数据列：小字标题 + 仰角/方位，靠右对齐。
+        // 固定最小宽度 + 左侧名称省略号，避免长星名/中文别名溢出来盖住仰角数字的左半边。
         LinearLayout dataCol = new LinearLayout(ctx);
         dataCol.setOrientation(LinearLayout.VERTICAL);
         dataCol.setGravity(Gravity.END);
+        dataCol.setPadding((int) (4 * density), 0, 0, 0);
         LinearLayout.LayoutParams dataLp = new LinearLayout.LayoutParams(-2, -2);
         dataLp.leftMargin = (int) (6 * density);
+        dataCol.setMinimumWidth((int) (78 * density));
         dataCol.setLayoutParams(dataLp);
 
         TextView hdr = new TextView(ctx);
@@ -413,11 +421,15 @@ public class SatListAdapter extends BaseAdapter {
         TextView name = new TextView(ctx);
         name.setTextSize(11.5f);
         name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         name.setTextColor(0xFFE6EDF0);
 
         TextView sub = new TextView(ctx);
         sub.setTextSize(8f);
         sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         sub.setTextColor(0xFF7A8288);
 
         col.addView(name);
