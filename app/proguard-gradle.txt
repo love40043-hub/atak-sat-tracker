@@ -70,10 +70,10 @@
 -repackageclasses atakplugin.sattracker
 
 ################################################################################
-## Rules specific to ATAK Satellite Tracker plugin (com.bg6kyt.atak.sattracker)
+## Rules specific to ATAK Satellite Tracker plugin (com.atakmap.plugins.sattracker)
 ################################################################################
 
--keep class com.bg6kyt.atak.sattracker.** { *; }
+-keep class com.atakmap.plugins.sattracker.** { *; }
 -keep class * implements gov.tak.api.plugin.IPlugin { *; }
 -keep class * extends com.atak.plugins.impl.AbstractPlugin { *; }
 -dontwarn android.bluetooth.**

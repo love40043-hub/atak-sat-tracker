@@ -26,7 +26,7 @@ def pluginVcsLabel = {
 android {
     // compileSdk/targetSdk aligned with the official plugintemplate (TPP baseline)
     compileSdk 36
-    namespace 'com.bg6kyt.atak.sattracker'
+    namespace 'com.atakmap.plugins.sattracker'
 
     bundle {
         storeArchive {

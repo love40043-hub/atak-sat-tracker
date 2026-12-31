@@ -3,7 +3,7 @@
 
     <extension
         type="gov.tak.api.plugin.IPlugin"
-        impl="com.bg6kyt.atak.sattracker.atak.SatTrackerLifecycle"
+        impl="com.atakmap.plugins.sattracker.atak.SatTrackerLifecycle"
         singleton="true" />
 
 </plugin>

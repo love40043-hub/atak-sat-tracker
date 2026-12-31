@@ -2,7 +2,7 @@
 
 - 版本：1.2.9（versionCode 11209）
 - 兼容：ATAK-CIV 5.6.0（minSdk 21 / targetSdk 34 / compileSdk 36）
-- 包名：`com.bg6kyt.atak.sattracker`
+- 包名：`com.atakmap.plugins.sattracker`
 - TPP 源码包：`release/1.2.9/ATAK-SatTracker-1.2.9-5.6.0-source-clean.zip`
 
 ## 本版主题
@@ -16,9 +16,9 @@
 - 触发口径从固定 10° 改为**覆盖进入**：仰角上穿 0° 触发 ENTER，下穿 −1.5° 触发 EXIT，各 3 秒防抖。
 - 过境唯一键 `catnum@真实AOS`，同一次过境只触发一次；守候期锁定目标，不因面板焦点或后台首颗 tracked 星变化误发 EXIT。
 - 通过进程内 `AtakBroadcast` 向 APRS 插件广播：
-  - `com.bg6kyt.sattracker.ENTER_SAT_GUARD_PREP` —— 带卫星名、AOS、仰角与频率档 `profileJson`。
-  - `com.bg6kyt.sattracker.SAT_DOPPLER` —— 每秒一帧，RX = 下行×(1−vr/c)、TX = 上行×(1+vr/c)，c=299792.458 km/s，vr 为视线径向速度（正=远离）。
-  - `com.bg6kyt.sattracker.EXIT_SAT_GUARD` —— 带 reason=`coverage_lost` / `disabled`。
+  - `com.atakmap.plugins.sattracker.ENTER_SAT_GUARD_PREP` —— 带卫星名、AOS、仰角与频率档 `profileJson`。
+  - `com.atakmap.plugins.sattracker.SAT_DOPPLER` —— 每秒一帧，RX = 下行×(1−vr/c)、TX = 上行×(1+vr/c)，c=299792.458 km/s，vr 为视线径向速度（正=远离）。
+  - `com.atakmap.plugins.sattracker.EXIT_SAT_GUARD` —— 带 reason=`coverage_lost` / `disabled`。
 - 频率数据来源 `assets/sat_freqs.json`（58 星 / 139 档，SatNOGS DB，CC BY-SA 4.0）。
 - 卫星侧新增「APRS 连通」开关（默认关）。开关读写统一用 ATAK 宿主 MapView Context：插件私有 Context 与主进程 uid 隔离，`shared_prefs` 存不住。
 

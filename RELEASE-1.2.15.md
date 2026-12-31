@@ -2,7 +2,7 @@
 
 - 版本：1.2.15（versionCode 11215）
 - 兼容：ATAK-CIV 5.6.0（minSdk 21 / targetSdk 34 / compileSdk 36）
-- 包名：`com.bg6kyt.atak.sattracker`
+- 包名：`com.atakmap.plugins.sattracker`
 - TPP 源码包：`release/1.2.15/ATAK-SatTracker-1.2.15-5.6.0-source-clean.zip`
 - 配套：APRS-IS Feed 1.5.4（`SAT_DOPPLER` 事件新增电台卫星屏字段，APRS 插件需同步升级）
 

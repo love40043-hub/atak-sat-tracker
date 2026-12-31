@@ -4,8 +4,8 @@
 
 - 显示名：**卫星追踪**（Satellite Tracker）
 - 版本：**1.2.15**（versionCode 11215，versionName `1.2.15 (tpc) - [5.6.0]`）
-- 包名 / namespace：`com.bg6kyt.atak.sattracker`
-- 插件扩展入口：`assets/plugin.xml` → `com.bg6kyt.atak.sattracker.atak.SatTrackerLifecycle`
+- 包名 / namespace：`com.atakmap.plugins.sattracker`
+- 插件扩展入口：`assets/plugin.xml` → `com.atakmap.plugins.sattracker.atak.SatTrackerLifecycle`
 - ATAK 兼容：CIV 5.6.0（minSdk 21 / targetSdk 34 / compileSdk 36）
 - 外部依赖：无。SGP4 传播器（**仅 LEO**，周期 >225 分钟的深空星位置不可信）、TLE 解析、过境计算全部自带实现，只依赖 ATAK SDK 的 `main.jar`
 
@@ -63,7 +63,7 @@ OMM 快照     GET <manifest.json>                → 读 generationId / files�
 ## 源码结构
 
 ```
-app/src/main/java/com/bg6kyt/atak/sattracker/
+app/src/main/java/com/atakmap/plugins/sattracker/
 ├── atak/
 │   ├── SatTrackerLifecycle.java     # 插件生命周期（plugin.xml 入口）
 │   ├── SatTrackerMapComponent.java  # 地图组件注册/注销

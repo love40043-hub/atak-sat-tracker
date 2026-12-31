@@ -2,7 +2,7 @@
 
 - 版本：1.2.14（versionCode 11214）
 - 兼容：ATAK-CIV 5.6.0（minSdk 21 / targetSdk 34 / compileSdk 36）
-- 包名：`com.bg6kyt.atak.sattracker`
+- 包名：`com.atakmap.plugins.sattracker`
 - TPP 源码包：`release/1.2.14/ATAK-SatTracker-1.2.14-5.6.0-source-clean.zip`
 - 配套：APRS-IS Feed 1.5.3（事件协议未变，无需升级 APRS 插件）
 

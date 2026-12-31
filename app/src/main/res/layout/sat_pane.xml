@@ -93,7 +93,7 @@
     </RelativeLayout>
 
     <!-- 活动方位尺：整行宽度，刻度随设备方位滚动，中央指针指当前朝向 -->
-    <com.bg6kyt.atak.sattracker.ui.CompassRulerView
+    <com.atakmap.plugins.sattracker.ui.CompassRulerView
         android:id="@+id/compassRuler"
         android:layout_width="match_parent"
         android:layout_height="18dp"
@@ -128,13 +128,13 @@
                 android:layout_width="46dp"
                 android:layout_height="match_parent" />
 
-            <com.bg6kyt.atak.sattracker.ui.SkyPlotView
+            <com.atakmap.plugins.sattracker.ui.SkyPlotView
                 android:id="@+id/skyPlot"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1" />
 
-            <com.bg6kyt.atak.sattracker.ui.ElevationRulerView
+            <com.atakmap.plugins.sattracker.ui.ElevationRulerView
                 android:id="@+id/elevationRuler"
                 android:layout_width="46dp"
                 android:layout_height="match_parent" />
@@ -245,7 +245,7 @@
             android:layout_weight="1"
             android:gravity="end"
             android:singleLine="true"
-            android:text="BG6KYT 卫星追踪"
+            android:text="卫星追踪"
             android:textColor="#8098A0"
             android:textSize="9sp" />
     </LinearLayout>
