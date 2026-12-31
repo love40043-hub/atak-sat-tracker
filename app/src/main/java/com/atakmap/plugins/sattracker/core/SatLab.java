@@ -72,7 +72,7 @@ public final class SatLab {
 
     /**
      * 合并一段 TLE：判重规则与在线更新的 mergeTle 保持一致。
-     * 同一颗星跨星历库可能换过 NORAD 编号（JAMX01 在 bh3hni 是 98248、
+     * 同一颗星跨星历库可能换过 NORAD 编号（JAMX01 在社区源是 98248、
      * Space-Track 新版是 100470），所以优先按国际编号 objectId 匹配，
      * 该字段没填时才回退 catnum。冲突时保留历元较新的一条，
      * 且不让 "OBJECT X" 之类的占位名顶掉正经名字。

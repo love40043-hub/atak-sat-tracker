@@ -67,6 +67,40 @@ Get-ChildItem -LiteralPath $repoRoot -Recurse -File -Force | ForEach-Object {
     $count++
 }
 
+
+# ---- 真实呼号守卫：源码包中出现受禁真实呼号（SHA-256 黑名单比对）就中止打包 ----
+# 只允许 N0ABC 这类虚构示例呼号；第三方社区星历域名 *.cn 单独放行。
+$bannedHashes = @(
+    '3cff81d868df879e912cc765aaa443b3be191460d8ec25f00dbef1f9fb604d19',
+    'b531de2485b8d9253bcbf8a0947e885ce9c2f62b3a9e31bee4e1745a6447a62b',
+    'f4de713b6b51b372f2ef18ca9a7b2ae0fb6b98e2a5abdabd59ec55b1ceede27e',
+    '7895968c696bbdfe16ea72c4aea760502aade68e04bd496664af3ed48f47e65b',
+    'dbec216641847e2c87435961661084c49a4e4495dcba756e30a892f8d013ee3e',
+    '422c28a8112fc56ac0d8d5501ff24d1987dbc106b9fe8a1613db99b1931fb0c5'
+)
+$tokenPattern = '(?i)(?<![A-Za-z0-9])[A-Z]{2}[0-9][A-Z]{3}(?![A-Za-z0-9])(?!\.cn)'
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+$callHits = New-Object System.Collections.Generic.List[string]
+Get-ChildItem -LiteralPath $stageRoot -Recurse -File -Force | ForEach-Object {
+    $file = $_
+    try {
+        $txt = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
+    } catch { return }
+    foreach ($m in [regex]::Matches($txt, $tokenPattern)) {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($m.Value.ToLowerInvariant())
+        $hashBytes = $sha256.ComputeHash($bytes)
+        $hash = ($hashBytes | ForEach-Object { $_.ToString('x2') }) -join ''
+        if ($bannedHashes -contains $hash) {
+            $callHits.Add($file.FullName.Substring($stageRoot.Length + 1))
+            break
+        }
+    }
+}
+if ($callHits.Count -gt 0) {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    throw ("源码中发现受禁的真实呼号，禁止打包：`n  " + (($callHits | Select-Object -Unique) -join "`n  "))
+}
+
 if (Test-Path -LiteralPath $OutZip) { Remove-Item -LiteralPath $OutZip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 

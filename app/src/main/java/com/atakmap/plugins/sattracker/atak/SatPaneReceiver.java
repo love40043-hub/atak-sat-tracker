@@ -1374,9 +1374,9 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
     private static final String OMM_URL = "https://omm.cloudsat.cn/manifest.json";
 
     private static final String[] MODE_NAMES = {
-            "云端卫星 + bh3hni（推荐，两源合并）",
+            "云端卫星 + 社区 TLE 源（推荐，两源合并）",
             "仅云端卫星 OMM（Space-Track，1 小时级）",
-            "仅 bh3hni.cn",
+            "仅社区 TLE 源（第三方）",
             "自定义单一地址",
             "自定义 + 补充地址",
     };
@@ -1588,7 +1588,7 @@ public class SatPaneReceiver extends DropDownReceiver implements DropDown.OnStat
 
     /** 主源优先；补充源里主源没有的卫星才追加进去。
      *  判重按国际编号（2026-195F），因为同一颗星在不同库里编号会变
-     *  （JAMX01 在 bh3hni 是 98248，在 Space-Track 新版是 100470）。
+     *  （JAMX01 在社区源是 98248，在 Space-Track 新版是 100470）。
      */
     private static String mergeTle(String base, String extra) {
         java.util.LinkedHashMap<String, Tle> m = new java.util.LinkedHashMap<>();

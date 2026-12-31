@@ -169,3 +169,56 @@ dependencies {
     }
 }
 
+// 构建前守卫：源码、资源、文档中禁止出现真实呼号（按 SHA-256 黑名单比对，源码不保存呼号明文）。
+// 只允许 N0ABC 这类虚构示例呼号；命中时让 preBuild 失败，避免新版本 APK / 源码包再次带入真实呼号。
+tasks.register('checkNoRealCallsigns') {
+    group = 'verification'
+    description = 'Fail build if known real amateur callsigns appear in source, resources or docs.'
+    doLast {
+        def banned = new HashSet<String>([
+            '3cff81d868df879e912cc765aaa443b3be191460d8ec25f00dbef1f9fb604d19',
+            'b531de2485b8d9253bcbf8a0947e885ce9c2f62b3a9e31bee4e1745a6447a62b',
+            'f4de713b6b51b372f2ef18ca9a7b2ae0fb6b98e2a5abdabd59ec55b1ceede27e',
+            '7895968c696bbdfe16ea72c4aea760502aade68e04bd496664af3ed48f47e65b',
+            'dbec216641847e2c87435961661084c49a4e4495dcba756e30a892f8d013ee3e',
+            '422c28a8112fc56ac0d8d5501ff24d1987dbc106b9fe8a1613db99b1931fb0c5'
+        ])
+        def token = java.util.regex.Pattern.compile('(?i)(?<![A-Za-z0-9])[A-Z]{2}[0-9][A-Z]{3}(?![A-Za-z0-9])(?!\\.cn)')
+        def textExts = ['java', 'kt', 'xml', 'json', 'md', 'txt', 'gradle', 'properties',
+                        'ps1', 'sh', 'py', 'yml', 'yaml', 'pro', 'html', 'css', 'js', 'ts']
+        def hits = []
+        rootProject.fileTree(rootProject.projectDir) {
+            exclude '**/build/**', '**/.gradle/**', '**/.git/**', '**/release/**',
+                    '**/submission/**', '**/signing/**', '**/app/libs/**', '**/.takdev/**',
+                    '**/.idea/**', '**/.vscode/**', '**/output/**'
+        }.each { f ->
+            if (!f.isFile()) return
+            def n = f.name.toLowerCase()
+            def i = n.lastIndexOf('.')
+            def ext = i >= 0 ? n.substring(i + 1) : ''
+            if (!textExts.contains(ext)) return
+            def text
+            try {
+                text = f.getText('UTF-8')
+            } catch (Exception ignored) { return }
+            def m = token.matcher(text)
+            while (m.find()) {
+                def d = java.security.MessageDigest.getInstance('SHA-256').digest(m.group().toLowerCase().getBytes('UTF-8'))
+                def h = new BigInteger(1, d).toString(16).padLeft(64, '0')
+                if (banned.contains(h)) {
+                    hits << rootProject.projectDir.toPath().relativize(f.toPath()).toString()
+                    break
+                }
+            }
+        }
+        if (!hits.isEmpty()) {
+            throw new GradleException("发现受禁的真实呼号（禁止出现在源码/资源/文档中）：\n  " + hits.unique().join('\n  '))
+        }
+    }
+}
+
+tasks.configureEach { t ->
+    if (t.name == 'preBuild') {
+        t.dependsOn 'checkNoRealCallsigns'
+    }
+}
