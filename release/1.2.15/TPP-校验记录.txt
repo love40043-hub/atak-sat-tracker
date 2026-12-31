@@ -1,0 +1,43 @@
+TPP 源码包 1.2.15 校验记录（2026-12-31）
+zip: ATAK-SatTracker-1.2.15-5.6.0-source-clean.zip  358945 B
+SHA-256: eca2ece13f608218021b21a0ff4be9debf21e99af6d4c7a9c79ae57dc58eb91e
+顶层目录: ATAK-SatTracker/   打包文件数: 61
+
+版本断言: build.gradle PLUGIN_VERSION = 1.2.15，versionCode 11215；
+          README 当前版本与 TPP 打包命令同步 1.2.15；RELEASE-1.2.15.md 在包内。
+          面板页脚版本号动态读 BuildConfig.PLUGIN_VERSION，无硬编码残留。
+
+生成方式: 仓库工作区全量文件（含 1.2.10–1.2.15 全部改动），
+          按 TPP 规范剔除 .git/、build/、.gradle/、.takdev/、app/libs/、
+          local.properties、keystore.properties*、signing/、submission/、
+          release/、根目录历史 zip 与 *.apk/*.jks 后打包；gradlew 打 0100755 权限位。
+
+与 1.2.14 包差异（61 vs 60 文件）:
+  新增 RELEASE-1.2.15.md
+  变更 build.gradle / README.md / SatGuardBroadcaster.java
+
+结构检查（全部通过）:
+  gradlew / gradlew.bat / gradle-wrapper.jar / atak-gradle-takdev.jar 存在
+  build.gradle / settings.gradle / app/src/main/assets/plugin.xml 存在
+  assets/sat_freqs.json（58 星 / 139 频率档）在包内
+  SatGuardBroadcaster.java / SatGuardPrefs.java / SatPaneReceiver.java 在包内
+  SatListAdapter.java / res/layout/sat_pane.xml 在包内
+  RELEASE-1.2.15.md 在包内
+  顶层目录唯一 = ATAK-SatTracker；排除项 app/libs/ release/ .git/ .takdev/ 均无残留
+
+包含的本版改动:
+  - SAT_DOPPLER 事件新增 azDeg / elDeg / rangeKm / satAltKm / nextAosSec 字段
+    （elDeg 原先只在 ENTER 携带，现每秒刷新）
+  - 下次 AOS 倒计时：覆盖区内为 0；地平线下 SatLab.passes()（PassPredictor，
+    最多 12 小时）预测并缓存，最多每 60 秒重扫一次
+  - DOPPLER 日志补充 az / el / range / alt / aosSec
+
+实机验证:
+  assembleCivDebug 通过；与 APRS-IS Feed 1.5.4 一起装机重启，
+  TLE 409 / 频率档 278，重启后无自动 ENTER；激活卫星模式后
+  N76 电台卫星屏已显示卫星名与方位/仰角/距离/轨道高度/下次 AOS 倒计时。
+
+配套: APRS-IS Feed 1.5.4（事件协议新增电台卫星屏字段，需同步升级）。
+提交与签名顺序: 本 zip 推进 TPP 源码仓触发云编译 → 拿回 APK 用
+  tools/sign-release.ps1 以发行密钥重签 → 上传 APK 走白名单审核。
+  发行密钥（release-keystore.jks）与 keystore.properties 不入库，本包也不含。

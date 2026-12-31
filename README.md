@@ -3,7 +3,7 @@
 在 ATAK 里看业余卫星、气象卫星、空间站：星下点画在地图上，天空图给出方位/仰角，过境预报告诉你几点几分能通。
 
 - 显示名：**卫星追踪**（Satellite Tracker）
-- 版本：**1.2.14**（versionCode 11214，versionName `1.2.14 (tpc) - [5.6.0]`）
+- 版本：**1.2.15**（versionCode 11215，versionName `1.2.15 (tpc) - [5.6.0]`）
 - 包名 / namespace：`com.bg6kyt.atak.sattracker`
 - 插件扩展入口：`assets/plugin.xml` → `com.bg6kyt.atak.sattracker.atak.SatTrackerLifecycle`
 - ATAK 兼容：CIV 5.6.0（minSdk 21 / targetSdk 34 / compileSdk 36）
@@ -133,7 +133,7 @@ export GRADLE_OPTS="-Datak.proguard.mapping=<工程>/app/build/tmp/identity-mapp
 TPP 源代码包：
 
 ```bash
-pwsh -File tools/package-tpp.ps1 -OutZip <输出>\release\1.2.14\ATAK-SatTracker-1.2.14-5.6.0-source-clean.zip
+pwsh -File tools/package-tpp.ps1 -OutZip <输出>\release\1.2.15\ATAK-SatTracker-1.2.15-5.6.0-source-clean.zip
 ```
 
 脚本会排除 `keystore.properties*`、`signing/`、`app/libs/`（`main.jar` 与 SDK keystore 由构建机自备）、`local.properties`、`build/`、`.gradle/`、`*.apk`、`*.zip`，根目录固定为 `ATAK-SatTracker`，并给 `gradlew` 打上 0755 权限位。
@@ -149,7 +149,13 @@ pwsh -File tools/package-tpp.ps1 -OutZip <输出>\release\1.2.14\ATAK-SatTracker
 
 ## 版本记录
 
-### 1.2.14（当前，versionCode 11214）— 提前激活不再被立刻自动退出
+### 1.2.15（当前，versionCode 11215）— DOPPLER 帧补充电台卫星屏数据（命令77）
+
+- 守候期每秒的 `SAT_DOPPLER` 事件新增 `azDeg` / `elDeg` / `rangeKm` / `satAltKm` / `nextAosSec` 字段（`elDeg` 原先只在 ENTER 携带，现随 DOPPLER 每秒刷新）。
+- 下次 AOS 倒计时在地平线下由 `PassPredictor` 预测（最多 12 小时），结果缓存并最多每 60 秒重扫一次；当前在覆盖区内时倒计时为 0。
+- APRS 插件 1.5.4 起据这些字段用命令77 把卫星名、方位、仰角、斜距、轨道高度、下次 AOS 写入 N76 卫星屏（不加独立开关，激活卫星模式即自动随写频每秒下发）。
+
+### 1.2.14（versionCode 11214）— 提前激活不再被立刻自动退出
 
 - 修复 1.2.13 实机问题：地平线下点「激活卫星模式」后约 3 秒就 `EXIT reason=coverage_lost`（实测 ISS 仰角 −72.7° 激活，3.3 秒退出）。
 - 自动退出阈值与滞回保持不动（仰角下穿 −1.5° 稳定 3 秒），但增加 `coverageReached` 武装条件：只有本次守候真正进过覆盖区（仰角 ≥ 0°）后才启用覆盖退出判定；提前激活期间持续 Doppler 等待 AOS，过境结束仍照常自动退出。目标丢失、频率档丢失与手动退出不受影响。

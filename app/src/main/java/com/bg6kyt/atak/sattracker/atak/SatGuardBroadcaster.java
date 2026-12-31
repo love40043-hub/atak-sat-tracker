@@ -4,9 +4,11 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.atakmap.android.ipc.AtakBroadcast;
+import com.bg6kyt.atak.sattracker.core.PassPredictor;
 import com.bg6kyt.atak.sattracker.core.SatEntry;
 import com.bg6kyt.atak.sattracker.core.SatFreqCatalog;
 import com.bg6kyt.atak.sattracker.core.SatFreqProfile;
+import com.bg6kyt.atak.sattracker.core.SatLab;
 import com.bg6kyt.atak.sattracker.core.SatState;
 
 import java.util.List;
@@ -48,6 +50,11 @@ public final class SatGuardBroadcaster {
     public static final String EXTRA_TX_MHZ = "txMHz";
     public static final String EXTRA_RANGE_RATE = "rangeRateKmS";
     public static final String EXTRA_REASON = "reason";
+    /** 以下为电台卫星屏（命令77）所需字段，随 DOPPLER 每秒下发。 */
+    public static final String EXTRA_AZ_DEG = "azDeg";
+    public static final String EXTRA_RANGE_KM = "rangeKm";
+    public static final String EXTRA_SAT_ALT_KM = "satAltKm";
+    public static final String EXTRA_NEXT_AOS_SEC = "nextAosSec";
 
     /** 进入覆盖区：本次守候曾上穿地平线后才武装覆盖退出判定，允许提前激活等待 AOS。 */
     private static final double COVERAGE_ENTER_EL_DEG = 0.0;
@@ -147,6 +154,10 @@ public final class SatGuardBroadcaster {
     private long exitSinceMs = 0;
     /** 本次守候是否已真正进过覆盖区（el≥0°）；未进过时不启用覆盖退出，支持提前激活。 */
     private boolean coverageReached;
+    /** 下次 AOS 的绝对时间（ms）；0=未知。仅在地平线下时用于电台屏倒计时。 */
+    private long nextAosAtMs = 0;
+    /** 上次扫描下次过境的时间（ms），限制扫描频率。 */
+    private long nextAosScanAtMs = 0;
 
     private SatGuardBroadcaster() {}
 
@@ -190,6 +201,8 @@ public final class SatGuardBroadcaster {
         lastDopplerBucket = -1;
         exitSinceMs = 0;
         coverageReached = false;
+        nextAosAtMs = 0;
+        nextAosScanAtMs = 0;
 
         Intent enter = new Intent(ACTION_ENTER);
         enter.putExtra(EXTRA_REQUEST_ID, requestId);
@@ -230,10 +243,43 @@ public final class SatGuardBroadcaster {
         dop.putExtra(EXTRA_RX_MHZ, rx);
         dop.putExtra(EXTRA_TX_MHZ, tx);
         dop.putExtra(EXTRA_RANGE_RATE, vr);
+        // 电台卫星屏（命令77）数据：卫星方位/仰角/斜距/轨道高度/下次 AOS 倒计时
+        dop.putExtra(EXTRA_EL_DEG, st.el);
+        dop.putExtra(EXTRA_AZ_DEG, st.az);
+        dop.putExtra(EXTRA_RANGE_KM, st.rangeKm);
+        dop.putExtra(EXTRA_SAT_ALT_KM, st.altKm);
+        int nextAosSec = nextAosSeconds(target, st, now);
+        dop.putExtra(EXTRA_NEXT_AOS_SEC, nextAosSec);
         send(dop);
         Log.i(TAG, String.format(Locale.US,
-                "DOPPLER req=%s catnum=%d seq=%d timeMs=%d rx=%.6f tx=%.6f vr=%+.4f",
-                requestId, guardCatnum, seq, now, rx, tx, vr));
+                "DOPPLER req=%s catnum=%d seq=%d timeMs=%d rx=%.6f tx=%.6f vr=%+.4f az=%.1f el=%.1f range=%.0f alt=%.0f aosSec=%d",
+                requestId, guardCatnum, seq, now, rx, tx, vr,
+                st.az, st.el, st.rangeKm, st.altKm, nextAosSec));
+    }
+
+    /**
+     * 电台屏「下次 AOS」倒计时秒数：当前在覆盖区内返回 0；地平线下用 PassPredictor
+     * 找下一次升起时刻（最多 12 小时内），扫描结果缓存，最多每 60 秒重扫一次。
+     */
+    private int nextAosSeconds(SatEntry target, SatState st, long now) {
+        if (Double.isFinite(st.el) && st.el > 0) return 0;
+        if (nextAosAtMs > now) {
+            return (int) Math.min(65535L, (nextAosAtMs - now + 999L) / 1000L);
+        }
+        if (now - nextAosScanAtMs >= 60000L) {
+            nextAosScanAtMs = now;
+            nextAosAtMs = 0;
+            try {
+                List<PassPredictor.Pass> passes = SatLab.get().passes(target, now, 12, 1);
+                if (passes != null && !passes.isEmpty() && passes.get(0).aosMs > now) {
+                    nextAosAtMs = passes.get(0).aosMs;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "next AOS predict failed", t);
+            }
+        }
+        return nextAosAtMs > now
+                ? (int) Math.min(65535L, (nextAosAtMs - now + 999L) / 1000L) : 0;
     }
 
     private void exit(String reason) {
@@ -257,6 +303,8 @@ public final class SatGuardBroadcaster {
         lastDopplerBucket = -1;
         exitSinceMs = 0;
         coverageReached = false;
+        nextAosAtMs = 0;
+        nextAosScanAtMs = 0;
     }
 
     private static void send(Intent intent) {
